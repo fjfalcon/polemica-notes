@@ -21,6 +21,7 @@ import { buildMatchReview, type ReviewBestMove } from "../match-review-data";
 import { createMatchReview, createMatchReviewState, type MatchReviewState } from "../match-review-view";
 import type { Feature, FeatureContext } from "@core/feature";
 import type { Settings } from "@shared/types";
+import { MATCH_STATS_VIEWS, readMatchStatsView } from "@shared/match-stats-view";
 
 const SCOPE = "match-stats";
 
@@ -157,17 +158,8 @@ function applyScope(el: HTMLElement, scopeAttr: string | null): void {
   if (scopeAttr) el.setAttribute(scopeAttr, "");
 }
 
-/** Ключ hints остаётся прежним: он уже записан в настройках пользователей. */
-const VIEW_LABELS = {
-  hints: "Полный вид",
-  phase_hints: "С подсказками",
-  legend: "Только сводка",
-  classic: "Как в старой версии",
-} as const;
-
-function viewMode(): keyof typeof VIEW_LABELS {
-  const view = settings?.match_stats_view;
-  return view === "phase_hints" || view === "legend" || view === "classic" ? view : "hints";
+function viewMode(): keyof typeof MATCH_STATS_VIEWS {
+  return readMatchStatsView(settings?.match_stats_view);
 }
 
 function mountViewPicker(matchId: string): void {
@@ -179,13 +171,13 @@ function mountViewPicker(matchId: string): void {
     label.textContent = "Вид разбора";
     const select = document.createElement("select");
     select.title = "Запомнить вид для следующих матчей";
-    for (const [value, text] of Object.entries(VIEW_LABELS)) select.add(new Option(text, value));
+    for (const [value, text] of Object.entries(MATCH_STATS_VIEWS)) select.add(new Option(text, value));
     select.value = viewMode();
     let lastWrite = 0;
     select.onchange = async (event) => {
       if (!event.isTrusted || getMatchId() !== matchId || viewPicker?.select !== select) return;
       const value = select.value;
-      if (!Object.hasOwn(VIEW_LABELS, value)) return;
+      if (!Object.hasOwn(MATCH_STATS_VIEWS, value)) return;
       const write = ++lastWrite;
       try {
         // Та же подписка на storage, что и у попапа, перерисует этот и другие матчи.

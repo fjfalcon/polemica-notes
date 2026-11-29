@@ -111,6 +111,9 @@ describe("ни одна настройка не потерялась при пе
     for (const id of ["stats_button_theme", "match_stats_view", "note_frame_width"]) {
       expect(d.getElementById(id), `${id} пропал из попапа`).not.toBeNull();
     }
+    const matchView = d.getElementById("match_stats_view") as HTMLSelectElement;
+    expect(DEFAULT_SETTINGS.match_stats_view).toBe("classic");
+    expect(matchView.value).toBe(DEFAULT_SETTINGS.match_stats_view);
     // Палитра кнопок — общий контракт попапа и content-скрипта: до 9.22.0 они
     // жили порознь и УЖЕ разошлись (в разметке не было половины значений, и
     // выбрать их было нечем).

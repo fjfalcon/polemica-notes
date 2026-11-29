@@ -10,6 +10,7 @@ import { sanitizeObsHost } from "@shared/safe-endpoint";
 import { log } from "./log";
 import { DEFAULT_CUSTOM_COLOR } from "@shared/button-theme";
 import { DEFAULT_LAST_GAMES_COUNT } from "@shared/last-games";
+import { DEFAULT_MATCH_STATS_VIEW, readMatchStatsView } from "@shared/match-stats-view";
 import { DEFAULT_PLAYER_ACTION_KEYS } from "@shared/player-action-keys";
 import type { Settings, SettingKey } from "@shared/types";
 
@@ -50,7 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   obs_clip_hotkey_code: "F9",
   obs_clip_minutes: 1,
   match_page_stats_enabled: true,
-  match_stats_view: "hints",
+  match_stats_view: DEFAULT_MATCH_STATS_VIEW,
   match_review_all_days: false,
   // "default" теперь БЕЛАЯ (просьба владельца 13.08.2026). Прежний тёмно-синий
   // доступен как "classic" — вернуть старый вид можно одним выбором.
@@ -243,6 +244,7 @@ function splitDefaults() {
  * покрывает уже испорченное хранилище, ничего не переписывая на диск.
  */
 function sanitizeSettingValue<K extends string>(key: K, value: unknown): unknown {
+  if (key === "match_stats_view") return readMatchStatsView(value);
   if (key === "obs_host" && typeof value === "string") return sanitizeObsHost(value);
   return value;
 }
@@ -261,6 +263,7 @@ export async function getSettings(): Promise<Settings> {
   // Грязное значение из sync (второе устройство до миграции, коррупция) не
   // должно доехать ни до экспорта, ни до UI.
   merged.obs_host = sanitizeSettingValue("obs_host", merged.obs_host);
+  merged.match_stats_view = readMatchStatsView(merged.match_stats_view);
   return merged as unknown as Settings;
 }
 

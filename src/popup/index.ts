@@ -53,6 +53,7 @@ import {
 import { readControlPosition } from "@shared/controls-layout";
 import { CUSTOM_THEME, readButtonColor } from "@shared/button-theme";
 import { readLastGamesCount } from "@shared/last-games";
+import { readMatchStatsView } from "@shared/match-stats-view";
 import { escapeHtml } from "@core/escape";
 import {
   loadNotes,
@@ -1848,7 +1849,7 @@ document.addEventListener("DOMContentLoaded", () => {
     reflectButtonColor(readButtonColor(items.stats_button_color));
     syncCustomColorRow();
     const msv = $<HTMLSelectElement>("match_stats_view");
-    if (msv) msv.value = items.match_stats_view || "hints";
+    if (msv) msv.value = readMatchStatsView(items.match_stats_view);
 
     set("auto_hide_roles_enabled", items.auto_hide_roles_enabled);
     set("roles_reveal_on_game_end", items.roles_reveal_on_game_end);
@@ -2125,7 +2126,7 @@ document.addEventListener("DOMContentLoaded", () => {
         $<HTMLSelectElement>("own_avatar_source")?.value === "custom" ? "custom" : "site",
       match_page_stats_enabled: cb("match_page_stats_enabled", true),
       match_review_all_days: cb("match_review_all_days", false),
-      match_stats_view: $<HTMLSelectElement>("match_stats_view")?.value || "hints",
+      match_stats_view: readMatchStatsView($<HTMLSelectElement>("match_stats_view")?.value),
       stats_button_theme: ($<HTMLSelectElement>("stats_button_theme")?.value || "default"),
       stats_button_color: readButtonColor(currentButtonColor),
       auto_hide_roles_enabled: autoHideRolesEnabled,

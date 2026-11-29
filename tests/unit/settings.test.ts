@@ -45,6 +45,15 @@ describe("дефолты, от которых зависит поддержка"
 });
 
 describe("Firefox-compatible settings changes", () => {
+  test("вид разбора из storage: сохранённый полный вид уважаем, неизвестный возвращает классику", async () => {
+    vi.mocked(browser.storage.sync.get).mockResolvedValueOnce({ match_stats_view: "hints" });
+    expect((await getSettings()).match_stats_view).toBe("hints");
+    const handler = vi.fn();
+    onSettingsChanged(handler);
+    state.listener?.({ match_stats_view: { oldValue: "hints", newValue: "unknown" } }, "sync");
+    expect(handler).toHaveBeenCalledWith({ match_stats_view: "classic" });
+  });
+
   test("ignores unchanged keys sent by Firefox", () => {
     const handler = vi.fn();
     onSettingsChanged(handler);
