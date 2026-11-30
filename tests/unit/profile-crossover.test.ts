@@ -111,6 +111,19 @@ describe("карточка на профиле", () => {
     // Игра №10: я мирный, он мафия — разноцвет, моя победа.
     expect(b?.textContent).toContain("Совместных игр");
     expect(b?.textContent).toContain("Разноцвет");
+    expect(b?.textContent).toContain("Голосовал в меня");
+  });
+
+  test("тумблер голосов убирает только новый блок и возвращает его без перезагрузки", async () => {
+    profileCrossoverFeature.enable({ settings: {} } as FeatureContext);
+    await flush();
+    profileCrossoverFeature.update!({ settings: { crossover_votes_enabled: false } } as FeatureContext);
+    await flush();
+    expect(block()?.textContent).toContain("Совместных игр");
+    expect(block()?.textContent).not.toContain("Голосовал в меня");
+    profileCrossoverFeature.update!({ settings: { crossover_votes_enabled: true } } as FeatureContext);
+    await flush();
+    expect(block()?.textContent).toContain("Голосовал в меня");
   });
 
   test("повторные мутации DOM не пересоздают карточку (идемпотентность §4)", async () => {

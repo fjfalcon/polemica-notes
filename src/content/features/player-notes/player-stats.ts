@@ -223,6 +223,7 @@ export class PlayerStatsStore {
         log.warn("player-notes", "active games lookup failed, using rating", e);
       }
 
+      if (!this.ctx.isActive()) return;
       let player: { id: number | string; mmr?: number | string } | null = null;
       for (const game of games as Array<{ players?: Array<Record<string, unknown>> }>) {
         const found = game.players?.find(
@@ -248,6 +249,7 @@ export class PlayerStatsStore {
         if (fallbackFresh && Date.now() - fetchedAt < STATS_TTL_MS) return;
         log.debug("player-notes", `player ${username} not found in active games, using rating`);
         const ratingPlayer = await findRatingPlayer(username);
+        if (!this.ctx.isActive()) return;
         const ratingId = validPlayerId(ratingPlayer?.user_id);
         const knownId = this.knownIds.get(key);
         if (ratingId !== undefined) {

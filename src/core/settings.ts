@@ -87,6 +87,8 @@ export const DEFAULT_SETTINGS: Settings = {
   btn_note_enabled: true,
   btn_last_games_enabled: true,
   btn_crossover_enabled: true,
+  crossover_votes_enabled: true,
+  briefing_first_killed_enabled: true,
   btn_hide_video_enabled: true,
   // Свёрнутый ряд кнопок плитки: по просьбе владельца 29.08.2026 — кнопок
   // стало много, «чтоб не мешалось». Развёрнут по умолчанию: прежний вид.

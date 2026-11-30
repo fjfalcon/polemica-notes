@@ -77,11 +77,19 @@ export interface Crossover {
   theirBlack: number;
   /** Последние общие игры — свежие первыми. */
   recent: SharedGame[];
+  /** Полное пересечение для разбора голосов по явному клику. */
+  voteHistory?: VoteHistory;
   /**
    * Историю пришлось оборвать пределом страниц: общих игр могло быть больше.
    * Показывать это обязательно — иначе число читается как полный итог.
    */
   capped: boolean;
+}
+
+export interface VoteHistory {
+  myId: number;
+  theirId: number;
+  matchIds: number[];
 }
 
 /** Чёрные роли сайта. Дон приходит как `don`. */
@@ -105,7 +113,7 @@ const empty = (): Bucket => ({ games: 0, wins: 0 });
  * Пересечь две истории. Победы ВЕЗДЕ считаются мои: в одноцвете это и наша
  * общая победа, в разноцвете — именно моя, а не «чья-нибудь».
  */
-export function crossGames(mine: GameRow[], theirs: GameRow[], capped = false): Crossover {
+export function crossGames(mine: GameRow[], theirs: GameRow[], capped = false, pair?: Pick<VoteHistory, "myId" | "theirId">): Crossover {
   const byId = new Map<number, GameRow>();
   for (const row of theirs) byId.set(row.id, row);
 
@@ -125,6 +133,7 @@ export function crossGames(mine: GameRow[], theirs: GameRow[], capped = false): 
   for (const my of mine) {
     const their = byId.get(my.id);
     if (!their) continue;
+    byId.delete(my.id); // каждая общая игра ровно один раз
     const myBlack = isBlackRole(my.role);
     const theirBlack = isBlackRole(their.role);
     const same = myBlack === theirBlack;
@@ -149,6 +158,9 @@ export function crossGames(mine: GameRow[], theirs: GameRow[], capped = false): 
   // История приходит свежими вперёд, но полагаться на это нельзя: сортируем
   // по номеру матча — он растёт со временем.
   out.recent.sort((a, b) => b.id - a.id);
+  if (pair && pair.myId !== pair.theirId) {
+    out.voteHistory = { ...pair, matchIds: out.recent.map((g) => g.id) };
+  }
   out.recent = out.recent.slice(0, RECENT_LIMIT);
   return out;
 }

@@ -479,6 +479,12 @@
                 <label style="display:flex;align-items:center;gap:5px;font-size:11px"><input type="checkbox" id="btn_crossover_enabled" checked> Пересечения</label>
                 <label style="display:flex;align-items:center;gap:5px;font-size:11px"><input type="checkbox" id="btn_hide_video_enabled" checked> Скрыть камеру</label>
             </div>
+            <div class="row"><span>Голоса в меня в парной статистике<span class="hint">нажми «Пересечения», чтобы посчитать голоса в девятке и за игру отдельно для красной и чёрной карты</span></span>
+                <label class="switch"><input type="checkbox" id="crossover_votes_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="row"><span>«БЫЛ ПУ» на договорке<span class="hint">только в Лиге: по центру камеры игрока, который был первым убитым в своей предыдущей игре</span></span>
+                <label class="switch"><input type="checkbox" id="briefing_first_killed_enabled" checked><span class="slider"></span></label>
+            </div>
             <div class="row"><span>Свернуть кнопки на плитках<span class="hint">весь ряд прячется за «⋯»; развернуть можно этим же тумблером или кнопкой «⋯» на любой плитке</span></span>
                 <label class="switch"><input type="checkbox" id="tile_buttons_collapsed"><span class="slider"></span></label>
             </div>
@@ -572,7 +578,7 @@
             <div class="row" data-kw="ммр mmr эло"><span>Скрыть рейтинг<span class="hint">ничей MMR, его ± и места в рейтингах не видны нигде: в лобби, в профилях, в истории игр, на странице матча и в окнах расширения. Остаются победы, поражения и баллы матча</span></span>
                 <label class="switch"><input type="checkbox" id="hide_rating"><span class="slider"></span></label>
             </div>
-            <div class="row" data-kw="стата ммр винрейт"><span>Статистика игроков<span class="hint">кнопка на плитке игрока, по наведению — окно с цифрами. Что в нём показывать — галочки ниже</span></span>
+            <div class="row" data-kw="стата ммр винрейт"><span>Статистика игроков<span class="hint">за столом только в Лиге: статистика, последние игры, пересечения и «Сводка стола». Поля подсказки настраиваются ниже</span></span>
                 <label class="switch"><input type="checkbox" id="statistics_enabled" checked><span class="slider"></span></label>
             </div>
             <div class="row child" data-kw="ммр рейтинг"><span>Показывать MMR</span>

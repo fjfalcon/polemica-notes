@@ -100,8 +100,12 @@ describe("вложенные формы HTTP API", () => {
       throw error;
     }
     expect(Array.isArray(body), "/api/games — массив").toBe(true);
-    const games = body as Array<{ players?: Array<Record<string, unknown>> }>;
+    const games = body as Array<{ gameId: unknown; gameMode: unknown; players?: Array<Record<string, unknown>> }>;
     if (games.length === 0) skip("нет активных игр — состав players не проверить");
+    for (const game of games) {
+      expect(Number.isSafeInteger(game.gameId) && Number(game.gameId) > 0, "номер для сверки с комнатой").toBe(true);
+      expect(typeof game.gameMode, "режим стола").toBe("string");
+    }
     const withPlayers = games.find((g) => Array.isArray(g.players) && g.players.length > 0);
     if (!withPlayers) {
       skip("в активных играх нет игроков — состав не проверить");

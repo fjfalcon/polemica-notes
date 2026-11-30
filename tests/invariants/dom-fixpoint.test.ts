@@ -76,7 +76,7 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
     ),
     ACTIVE_GAMES_TTL_MS: 15_000,
     fetchActiveGames: vi.fn(async () => [
-      { players: [{ username: "Альфа", id: 11, mmr: 2500 }, { username: "Бета", id: 22, mmr: 1900 }] },
+      { gameId: 123, gameMode: "league", players: [{ username: "Альфа", id: 11, mmr: 2500 }, { username: "Бета", id: 22, mmr: 1900 }] },
     ]),
     findRatingPlayer: vi.fn(async () => undefined),
     fetchRoleBreakdown: vi.fn(async () => ({
@@ -106,6 +106,7 @@ import { tiltButtonFeature } from "@content/features/tilt-button";
 import { queueCountsRefreshFeature } from "@content/features/queue-counts-refresh";
 import { roomQueueCountsFeature } from "@content/features/room-queue-counts";
 import { matchStatsFeature } from "@content/features/match-stats";
+import { BriefingFirstKilled } from "@content/features/player-notes/briefing-first-killed";
 import type { FeatureContext } from "@core/feature";
 import match673463 from "../fixtures/match_673463.json";
 
@@ -182,6 +183,37 @@ afterEach(() => {
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("БЫЛ ПУ: только текущая договорка, одна надпись; пересадка и смена фазы её снимают", async () => {
+  window.history.replaceState(null, "", "/game?game_id=12");
+  document.body.innerHTML = `<div class="substage current">Ночь</div><div class="substage next">Знакомство мафии</div>
+    <div class="player mobile-version"><div class="player__info"><span class="info__name">А</span></div></div>
+    <div class="player judge-player"><div class="player__info"><span class="info__name">А</span></div></div>`;
+  const fetcher = vi.fn(async () => ({ ok: true, text: async () => `:game-data='{"firstKilled":101}'` }));
+  vi.stubGlobal("fetch", fetcher);
+  const marks = new BriefingFirstKilled(nick => nick === "А" ? 101 : 102, () => true);
+  const off = onDomChange(() => marks.sync());
+  const stage = document.querySelector(".current")!;
+  try {
+    marks.sync();
+    expect(fetcher).not.toHaveBeenCalled();
+    stage.textContent = "Ночь | Знакомство мафии";
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(document.querySelector(".player > .pn-briefing-pu")?.textContent).toBe("БЫЛ ПУ");
+    expect(document.querySelector(".judge-player .pn-briefing-pu")).toBeNull();
+    document.querySelector(".info__name")!.textContent = "Б";
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(document.querySelector(".pn-briefing-pu")).toBeNull();
+    document.querySelector(".info__name")!.textContent = "А";
+    await driveToFixpoint();
+    stage.textContent = "Ночь | Ход мафии";
+    marks.checkPhase();
+    expect(document.querySelector(".pn-briefing-pu")).toBeNull();
+  } finally {
+    off();
+    marks.clear();
+  }
 });
 
 describe("§4 fixpoint: профильные карточки", () => {
@@ -397,8 +429,8 @@ describe("§4 fixpoint: «Сводка стола»", () => {
   };
 
   test("стол из двух игроков: окно собирается, статистика приходит, DOM затихает", async () => {
-    window.history.replaceState(null, "", "/game");
-    document.body.innerHTML = summaryTile(0, "Альфа") + summaryTile(1, "Бета");
+    window.history.replaceState(null, "", "/game?game_id=123");
+    document.body.innerHTML = `<span class="game-info-block__section game-id">#123</span>` + summaryTile(0, "Альфа") + summaryTile(1, "Бета");
     const before = domObserver.subscriberCount();
     void tableSummaryFeature.enable({ settings: {} } as unknown as FeatureContext);
     expect(domObserver.subscriberCount(), "фича реально подписалась").toBe(before + 1);
@@ -415,11 +447,17 @@ describe("§4 fixpoint: «Сводка стола»", () => {
     expect(marked.map((e) => e.textContent)).toContain("MMR");
     expect(marked.map((e) => e.textContent)).toContain("2500");
     expect(marked.some((e) => e.textContent?.includes("%"))).toBe(false);
+    // Тот же DOM плиток при смене комнаты: старая сводка должна исчезнуть,
+    // даже если состав и его подпись ещё не изменились.
+    history.replaceState(null, "", "/game?game_id=124");
+    document.querySelector(".game-id")!.textContent = "#124";
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(document.querySelector(".pn-table-summary-panel")).toBeNull();
   });
 
   test("стол опустел в комнате: окно показывает пустой стол, а не старый состав", async () => {
-    window.history.replaceState(null, "", "/game");
-    document.body.innerHTML = summaryTile(0, "Альфа") + summaryTile(1, "Бета");
+    window.history.replaceState(null, "", "/game?game_id=123");
+    document.body.innerHTML = `<span class="game-info-block__section game-id">#123</span>` + summaryTile(0, "Альфа") + summaryTile(1, "Бета");
     void tableSummaryFeature.enable({ settings: {} } as unknown as FeatureContext);
     await driveToFixpoint();
     expect(summaryText()).toContain("Альфа");
@@ -439,8 +477,8 @@ describe("§4 fixpoint: «Сводка стола»", () => {
     });
     api.mockImplementation(() => held as ReturnType<typeof fetchRoleBreakdown>);
     try {
-      window.history.replaceState(null, "", "/game");
-      document.body.innerHTML = summaryTile(0, "Альфа") + summaryTile(1, "Бета");
+      window.history.replaceState(null, "", "/game?game_id=123");
+      document.body.innerHTML = `<span class="game-info-block__section game-id">#123</span>` + summaryTile(0, "Альфа") + summaryTile(1, "Бета");
       void tableSummaryFeature.enable({ settings: {} } as unknown as FeatureContext);
       await driveToFixpoint();
       expect(summaryText(), "статистика ещё грузится").toContain("…");

@@ -103,6 +103,8 @@ export interface Settings {
   btn_last_games_enabled: boolean;
   /** Кнопка «пересечения»: сколько игр сыграно с этим игроком и кем он был. */
   btn_crossover_enabled: boolean;
+  crossover_votes_enabled: boolean;
+  briefing_first_killed_enabled: boolean;
   btn_hide_video_enabled: boolean;
   /** Весь ряд кнопок на плитке свёрнут за «⋯» (тумблер есть и в самом ряду). */
   tile_buttons_collapsed: boolean;

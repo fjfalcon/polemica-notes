@@ -141,7 +141,7 @@ export class HistoryStore {
    */
   peekCrossover(username: string): Crossover | null {
     const hit = this.crossover.get(username.toLowerCase());
-    if (!hit || Date.now() - hit.at >= hit.ttl || !hit.data) return null;
+    if (!hit || hit.shallow || Date.now() - hit.at >= hit.ttl || !hit.data) return null;
     return hit.data;
   }
 
@@ -253,6 +253,7 @@ export class HistoryStore {
     shallow = false,
   ): Promise<Crossover | null | undefined> {
     const myId = await this.ctx.myUserId();
+    if (!this.ctx.isActive()) return null;
     // Свой профиль неизвестен — это не результат, кэшировать нечего.
     if (myId === null) return undefined;
 
@@ -263,6 +264,7 @@ export class HistoryStore {
       // первая нужна всегда. Ожидание было ровно вдвое длиннее необходимого.
       const theirs = (async () => {
         const id = await this.ctx.resolveUserId(username, key);
+        if (!this.ctx.isActive()) return { id, first: null };
         // Прогрев — МЕЛКАЯ страница (200 строк). Полный путь берёт всю
         // историю ОДНИМ запросом: прежняя пара «2000 + 8000» выбрасывала
         // первый ответ целиком и была медленнее листания (adversarial
@@ -308,7 +310,9 @@ export class HistoryStore {
           data = crossGames(mine.rows, start.first.rows, mine.truncated || truncated);
         } else {
           const full = await completeHistory(start.id, start.first, oldestDate(mine.rows));
-          data = crossGames(mine.rows, full.rows, mine.truncated || full.truncated);
+          data = crossGames(mine.rows, full.rows, mine.truncated || full.truncated, {
+            myId: Number(myId), theirId: Number(start.id),
+          });
         }
       }
       // Кэшируем и неудачу: иначе каждый повторный наведённый курсор гнал бы
@@ -359,6 +363,7 @@ export class HistoryStore {
     try {
       const dataPromise = (async (): Promise<LastGameEntry[]> => {
         const userId = await this.ctx.resolveUserId(username, key);
+        if (!this.ctx.isActive()) throw new Error("история больше не нужна");
         const limit = lastGamesLimit(this.ctx.lastGamesCount());
 
         try {
@@ -375,6 +380,7 @@ export class HistoryStore {
             throw new Error(`games API ${gamesResponse.status}`);
           }
           const data: any = await gamesResponse.json();
+          if (!this.ctx.isActive()) throw new Error("история больше не нужна");
           if (!Array.isArray(data?.rows)) {
             // Сменившееся поле/объект ошибки — не «игр нет»: иначе снова
             // покажем «Нет данных» и закэшируем пустоту (ревью, мелочь 2).
@@ -395,6 +401,7 @@ export class HistoryStore {
           if (this.ctx.firstKilledEnabled()) {
             void this.markFirstKilled(entries, userId)
               .then(() => {
+                if (!this.ctx.isActive()) return;
                 this.lastGames.set(key, entries);
                 this.progress.get(key)?.(entries);
               })
@@ -408,6 +415,7 @@ export class HistoryStore {
       })();
 
       const result = await dataPromise;
+      if (!this.ctx.isActive()) throw new Error("история больше не нужна");
       // Кэшируем и ПУСТОЙ результат: у нового игрока без сыгранных игр каждый
       // hover заново гнал запрос (аудит 01.08.2026, находка 7). Пустой ответ
       // живёт по короткому TTL — появившиеся игры подтянутся.

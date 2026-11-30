@@ -43,6 +43,20 @@ function decodeHtmlEntities(raw: string): string {
   return textarea.value;
 }
 
+export function parseMatchHtml(text: string) {
+  // :game-data — текущий контракт, старые имена оставлены на случай отката.
+  const m = text.match(/game-data='([^']+)'/) || text.match(/game-data="([^"]+)"/) ||
+    text.match(/data-game='([^']+)'/) || text.match(/data-game="([^"]+)"/) ||
+    text.match(/:game='([^']+)'/) || text.match(/:game="([^"]+)"/);
+  if (!m) return null;
+  // Parse-first: слепой декод ломает URL с query-параметрами (`&quota=` → `"a=`).
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return JSON.parse(decodeHtmlEntities(m[1]));
+  }
+}
+
 export async function parseMatchOnPage(matchId = getMatchId()): Promise<void> {
   if (matchId === activeMatchId && activeRequest) return;
 
@@ -62,25 +76,10 @@ export async function parseMatchOnPage(matchId = getMatchId()): Promise<void> {
     });
     if (res.status !== 200) return;
     const text = await res.text();
-    // Порядок важен: сейчас сайт отдаёт `<Gamestats :game-data='...'>`;
-    // `game-data='` матчит и его (это суффикс `:game-data='`). Старые формы
-    // оставлены на случай отката сайта.
-    const m =
-      text.match(/game-data='([^']+)'/) ||
-      text.match(/data-game='([^']+)'/) ||
-      text.match(/:game='([^']+)'/);
-    if (!m) {
+    const gameData = parseMatchHtml(text);
+    if (!gameData) {
       log.debug("match-data", "game data not found");
       return;
-    }
-    // Parse-first: сегодня payload — чистый JSON. Слепой декод ЛОМАЛ бы его:
-    // textarea декодирует legacy-энтити без «;» (`&quota=` → `"a=`,
-    // `&times=` → `×=`), а в payload'е есть URL с query-параметрами.
-    let gameData: any;
-    try {
-      gameData = JSON.parse(m[1]);
-    } catch {
-      gameData = JSON.parse(decodeHtmlEntities(m[1]));
     }
     const detail = {
       ...gameData,

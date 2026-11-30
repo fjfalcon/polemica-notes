@@ -13,6 +13,16 @@ const seam = vi.hoisted(() => ({
   subs: [] as Array<(muts: MutationRecord[]) => void>,
   /** Ворота на «узнать свой id»: тест держит их, чтобы поймать окно гонки. */
   ownIdGate: null as Promise<void> | null,
+  league: true,
+  modeChanged: null as (() => void) | null,
+}));
+
+vi.mock("@content/league-room", () => ({
+  isLeagueRoom: () => seam.league,
+  watchLeagueRoom: (fn: () => void) => {
+    seam.modeChanged = fn;
+    return () => { seam.modeChanged = null; };
+  },
 }));
 
 // Свой id — через шов, а не через модуль own-user: у того есть кэш на уровне
@@ -108,6 +118,7 @@ function rec(init: { target: Node; added?: Node[]; type?: string }): MutationRec
 const fire = (muts: MutationRecord[]) => seam.subs.forEach((s) => s(muts));
 
 beforeEach(async () => {
+  seam.league = true;
   // Модульные кэши сети живут дольше теста — сбрасываем на каждый.
   resetRatingCacheForTest();
   resetActiveGamesCacheForTest();
@@ -127,6 +138,21 @@ afterEach(() => {
 
 describe("проводка PERF-1", () => {
   const qsa = () => vi.spyOn(document, "querySelectorAll");
+
+  test("при выходе из Лиги пропадают статистические кнопки и открытая подсказка, заметка остаётся", () => {
+    const tile = document.querySelector("#p1")!;
+    tile.innerHTML = `<div class="player__info"><span class="info__name">Игрок</span></div>`;
+    fire([rec({ target: document.body, added: [tile] })]);
+    const buttons = ".stats-button, .last-games-button, .pn-crossover-button";
+    expect(tile.querySelectorAll(buttons)).toHaveLength(3);
+    tile.querySelector(".stats-button")!.dispatchEvent(new MouseEvent("mouseenter"));
+    expect(document.querySelector('[data-pn-shown="1"]')).not.toBeNull();
+    seam.league = false;
+    seam.modeChanged?.();
+    expect(tile.querySelectorAll(buttons)).toHaveLength(0);
+    expect(document.querySelector('[data-pn-shown="1"]')).toBeNull();
+    expect(tile.querySelector(".note-button")).not.toBeNull();
+  });
 
   test("identity-мутация (новая плитка) запускает проход НЕМЕДЛЕННО (W8)", () => {
     const spy = qsa();
@@ -470,7 +496,7 @@ describe("окно последних игр", () => {
   let urls: string[] = [];
 
   /** Сайт: рейтинг, список игр и разборы матчей (id → кто первый убитый). */
-  function serveGames(rows: unknown[], firstKilled: Record<string, string>): void {
+  function serveGames(rows: unknown[], firstKilled: Record<string, string>, historyGate?: Promise<void>): void {
     urls = [];
     vi.stubGlobal(
       "fetch",
@@ -486,6 +512,7 @@ describe("окно последних игр", () => {
           };
         }
         if (url.includes("/profile/default/get-games")) {
+          await historyGate;
           return { ok: true, json: async () => ({ rows, totalCount: rows.length }) };
         }
         const match = /\/match\/(\d+)/.exec(url);
@@ -571,6 +598,24 @@ describe("окно последних игр", () => {
     await start({ last_games_count: "8", last_games_first_killed: true });
     const html = await hover();
     expect(html.match(/ПУ/g) ?? [], "одна игра из двух — его").toHaveLength(1);
+  });
+
+  test("список приехал после выхода из Лиги: ни разборов ПУ, ни кэша без пометок", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    serveGames([game(101)], { "101": "11" }, gate);
+    await start({ last_games_first_killed: true });
+    await hover();
+    expect(urls.filter(url => url.includes("/get-games"))).toHaveLength(1);
+    seam.league = false;
+    seam.modeChanged?.();
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(urls.some(url => url.includes("/match/"))).toBe(false);
+    seam.league = true;
+    seam.modeChanged?.();
+    expect(await hover()).toContain("ПУ");
+    expect(urls.filter(url => url.includes("/get-games"))).toHaveLength(2);
   });
 
   test("список показывается ДО разборов, «ПУ» дорисовывается поверх (замер 27.08)", async () => {

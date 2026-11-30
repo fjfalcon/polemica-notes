@@ -29,7 +29,7 @@ import {
   nickWithAlias,
   type AliasIndex,
 } from "@core/notes-store";
-import { isGameRoomPath } from "@shared/routes";
+import { isLeagueRoom, watchLeagueRoom } from "../league-room";
 import {
   SORT_MODES,
   mmrTiers,
@@ -221,6 +221,7 @@ function sideCell(r: SummaryRow, side: "civ" | "maf"): HTMLElement {
 
 let panel: TableSummaryPanel | null = null;
 let offDom: (() => void) | null = null;
+let offLeague: (() => void) | null = null;
 let tickTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSignature = "";
 let rows: SummaryRow[] = [];
@@ -287,7 +288,9 @@ async function requestClose(): Promise<void> {
 
 /** Пройти по столу: найти id/MMR и статистику каждого. */
 async function resolveTable(manual = false): Promise<void> {
+  if (!isLeagueRoom()) return;
   const gen = ++generation;
+  const current = () => gen === generation && active && isLeagueRoom();
   const players = readTable();
   rows = players.map((p) => ({
     seat: p.seat,
@@ -320,7 +323,7 @@ async function resolveTable(manual = false): Promise<void> {
   } catch (e) {
     log.warn(SCOPE, "список идущих игр недоступен — ищем в рейтинге", e);
   }
-  if (gen !== generation || !active) return;
+  if (!current()) return;
 
   for (const row of rows) {
     let found = byNick.get(row.nick.toLowerCase());
@@ -334,7 +337,7 @@ async function resolveTable(manual = false): Promise<void> {
       } catch {
         /* рейтинг недоступен — строка останется без id */
       }
-      if (gen !== generation || !active) return;
+      if (!current()) return;
     }
     if (found) {
       row.id = found.id;
@@ -351,15 +354,15 @@ async function resolveTable(manual = false): Promise<void> {
   // 2) разбивка по ролям — по несколько профилей за раз.
   const queue = rows.filter((r) => r.id !== null);
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && current()) {
       const row = queue.shift() as SummaryRow;
       try {
         const raw = await fetchRoleBreakdown(row.id as string);
-        if (gen !== generation || !active) return;
+        if (!current()) return;
         row.totals = roleTotals(raw);
         row.status = "ok";
       } catch (e) {
-        if (gen !== generation || !active) return;
+        if (!current()) return;
         row.status = "unavailable";
         log.warn(SCOPE, "статистика игрока не загрузилась", e);
       }
@@ -376,8 +379,13 @@ async function resolveTable(manual = false): Promise<void> {
  */
 function tick(): void {
   if (!active) return;
-  if (!isGameRoomPath(location.pathname)) {
-    if (panel?.isMounted) panel.hide();
+  if (!isLeagueRoom()) {
+    if (panel) {
+      generation++;
+      panel.unmount();
+      panel = null;
+      rows = [];
+    }
     lastSignature = "";
     return;
   }
@@ -410,6 +418,7 @@ export const tableSummaryFeature: Feature = {
     lastSignature = "";
     browser.storage.onChanged.addListener(onStorageChanged);
     void loadAliases();
+    offLeague = watchLeagueRoom(tick);
     tick();
     offDom = onDomChange(() => {
       if (tickTimer) return;
@@ -434,6 +443,8 @@ export const tableSummaryFeature: Feature = {
     aliases = null;
     offDom?.();
     offDom = null;
+    offLeague?.();
+    offLeague = null;
     if (tickTimer) {
       clearTimeout(tickTimer);
       tickTimer = null;

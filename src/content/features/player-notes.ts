@@ -38,7 +38,7 @@ import { watchStreamState } from "@core/stream-state";
 import { buttonThemeColor } from "@shared/button-theme";
 import { lastGamesLimit } from "@shared/last-games";
 import { showToast } from "@core/toast";
-import { onDomChange, paintNickEl } from "@core/dom";
+import { onDomChange, onDomChangeImmediate, paintNickEl } from "@core/dom";
 import { onMessage, sendRuntime } from "@core/messaging";
 import { toggleFlipForPlayer, isPlayerFlipped, unflipAll } from "../camera-flip";
 import { getMatchId } from "../match-data";
@@ -92,7 +92,9 @@ import {
   TOOLTIP_CSS,
 } from "./player-notes/styles";
 import { createRoleSvg } from "../role-sprite";
-import { formatCrossover } from "../crossover-view";
+import { crossoverHover, CrossoverDialog } from "./player-notes/crossover-hover";
+import { BriefingFirstKilled } from "./player-notes/briefing-first-killed";
+import { isLeagueRoom, watchLeagueRoom } from "../league-room";
 import { redactNick } from "@shared/redact";
 
 import { escapeHtml } from "@core/escape";
@@ -264,9 +266,9 @@ class PlayerNotesManager {
     onExternalMediaChange: () => this.processExistingElements(),
   });
   private readonly history = new HistoryStore({
-    isActive: () => this.active,
+    isActive: () => this.active && isLeagueRoom(),
     lastGamesCount: () => this.settings.last_games_count,
-    firstKilledEnabled: () => this.settings.last_games_first_killed !== false,
+    firstKilledEnabled: () => this.settings.last_games_first_killed !== false && isLeagueRoom(),
     crossoverEnabled: () => this.settings.btn_crossover_enabled !== false,
     isNight: () => isNightNow(),
     ownName: () => ownNameFromTable(),
@@ -274,7 +276,7 @@ class PlayerNotesManager {
     resolveUserId: (username, key) => this.resolveUserId(username, key),
   });
   private readonly stats = new PlayerStatsStore({
-    isActive: () => this.active,
+    isActive: () => this.active && isLeagueRoom(),
     isEnabled: () => this.settings.statistics_enabled !== false,
     onLoaded: (username) => {
       // userId резолвлен — самое время лениво перевезти заметку с ник-ключа
@@ -328,6 +330,8 @@ class PlayerNotesManager {
    * и заглушка с нулями отравила бы тултипы/инлайн-статистику.
    */
   private profileIdByNick = new Map<string, string>();
+  private readonly briefingPU = new BriefingFirstKilled(nick => this.noteUserId(nick), isLeagueRoom);
+  private readonly crossoverDialog = new CrossoverDialog();
   /**
    * Ники, чей id уже определён: без этого проход по плиткам (раз в 2 секунды)
    * дёргал бы резолв заново на каждом тике.
@@ -415,6 +419,19 @@ class PlayerNotesManager {
     // звукового индикатора, текст таймера) — стабильно 4 раза в секунду.
     // Страховка от пропущенного — безусловный редкий проход в интервале ниже.
     this.unsubscribers.push(
+      watchLeagueRoom(() => {
+        if (!isLeagueRoom()) {
+          this.crossoverDialog.check(false);
+          this.briefingPU.clear();
+          for (const tooltip of this.portaledTooltips) this.hideTooltip(tooltip);
+          for (const btn of document.querySelectorAll(`.${OWN.statsButton}, .${OWN.lastGamesButton}, .${OWN.crossoverButton}`)) {
+            btn.parentElement?.removeAttribute("data-pn-sig");
+            btn.remove(); // даже при активной защите от частых пересборок
+          }
+        }
+        this.processExistingElements();
+      }),
+      onDomChangeImmediate(() => this.briefingPU.checkPhase()),
       onDomChange((muts) => {
         if (this.matchPageActive) this.applyMatchPageMarker();
         if (this.settings.statistics_enabled === false) {
@@ -1303,6 +1320,7 @@ class PlayerNotesManager {
    * removeStatisticsElements удаляет по классу и заберёт его из body тоже.
    */
   private showTooltip(tooltip: HTMLElement, anchor: HTMLElement): void {
+    if (!isLeagueRoom() || !anchor.isConnected) return;
     if (tooltip.parentElement !== document.body) {
       tooltip.dataset.pnShown = "1";
       document.body.appendChild(tooltip);
@@ -1375,6 +1393,7 @@ class PlayerNotesManager {
 
     statsButton.addEventListener("click", async (e) => {
       e.stopPropagation();
+      if (!isLeagueRoom()) return;
       const stats = this.stats.get(username);
       if (stats && !stats.ratingUnavailable && stats.id) {
         window.open(`https://polemicagame.com/profile/${stats.id}`, "_blank");
@@ -1382,12 +1401,14 @@ class PlayerNotesManager {
       }
       try {
         const player = await findRatingPlayer(username);
+        if (!isLeagueRoom() || !statsButton.isConnected) return;
         if (player) {
           window.open(`https://polemicagame.com/profile/${player.user_id}`, "_blank");
         } else {
           window.alert("Профиль не найден: нет данных рейтинга в топ-1000.");
         }
       } catch (err) {
+        if (!isLeagueRoom() || !statsButton.isConnected) return;
         log.error("player-notes", "loading player ID failed", err);
         window.alert("Не удалось загрузить рейтинг. Попробуйте ещё раз позже.");
       }
@@ -1932,6 +1953,8 @@ class PlayerNotesManager {
   private createCrossoverButton(username: string): HTMLButtonElement {
     const button = document.createElement("button");
     button.className = OWN.crossoverButton;
+    button.type = "button";
+    button.setAttribute("aria-label", "Пересечения");
     button.dataset.username = username;
     button.style.cssText = BUTTON_PLAIN_CSS;
     button.innerHTML = `
@@ -1945,46 +1968,14 @@ class PlayerNotesManager {
     tooltip.className = OWN.tooltip;
     tooltip.style.cssText = TOOLTIP_CSS;
 
-    let intent: ReturnType<typeof setTimeout> | null = null;
-    const paint = (data: Crossover | null | undefined): void => {
-      if (tooltip.dataset.pnShown !== "1") return;
-      tooltip.innerHTML =
-        data === undefined
-          ? "Не удалось определить твой профиль — открой страницу поиска игры, и он запомнится"
-          : data === null
-            ? "Не удалось посчитать пересечения"
-            : formatCrossover(data);
-      this.showTooltip(tooltip, button);
-    };
-    button.addEventListener("mouseenter", () => {
-      // Готовая ПОЛНАЯ сводка — мгновенно, без «Загрузка…» и без намерения
-      // (замер 27.08.2026, п.2: повторный ховер платил 350 мс ни за что).
-      const ready = this.history.peekCrossover(username);
-      if (ready) {
-        tooltip.innerHTML = formatCrossover(ready);
-        this.showTooltip(tooltip, button);
-        return;
-      }
-      // Мелкая сводка ночного прогрева — показываем СРАЗУ (в ней уже стоит
-      // честная пометка «учтён доступный отрезок»), а точную докачиваем
-      // после намерения и дорисовываем поверх (п.3).
-      const shallow = this.history.peekShallowCrossover(username);
-      tooltip.innerHTML = shallow ? formatCrossover(shallow) : "Загрузка...";
-      this.showTooltip(tooltip, button);
-      // Задержка намерения: точная сводка стоит двух историй, и курсор,
-      // мазнувший по столу, не должен поднимать десяток таких пар.
-      intent = setTimeout(() => {
-        intent = null;
-        void this.history.getCrossover(username).then(paint);
-      }, HOVER_INTENT_MS);
-    });
-    button.addEventListener("mouseleave", () => {
-      if (intent) {
-        clearTimeout(intent);
-        intent = null;
-      }
-      this.hideTooltip(tooltip);
-    });
+    const hover = crossoverHover(username, this.history, tooltip, HOVER_INTENT_MS,
+      () => this.active && button.isConnected && tooltip.dataset.pnShown === "1",
+      () => this.settings.crossover_votes_enabled !== false && isLeagueRoom(),
+      () => this.showTooltip(tooltip, button), () => this.hideTooltip(tooltip),
+      () => void this.crossoverDialog.open(button, username, () => this.history.getCrossover(username), this.modalPort));
+    button.addEventListener("mouseenter", hover.enter);
+    button.addEventListener("mouseleave", hover.leave);
+    button.onclick = hover.click;
 
     button.appendChild(tooltip);
     this.tooltipAnchors.set(tooltip, button);
@@ -2051,9 +2042,13 @@ class PlayerNotesManager {
       // id игроков за столом — ЗАРАНЕЕ, не по наведению: см.
       // ensurePlayerIdsResolved. Один общий запрос на всех, дальше кэш.
       this.ensurePlayerIdsResolved(names);
+      const league = isLeagueRoom();
+      if (league && this.settings.briefing_first_killed_enabled !== false) this.briefingPU.sync();
+      else this.briefingPU.clear();
       // Пересечения — тем же принципом «заранее», но ночью и по одному.
-      this.history.pumpWarm(names);
-      tiles.forEach((el) => this.processElement(el));
+      if (league) this.history.pumpWarm(names);
+      tiles.forEach((el) => this.processElement(el, league));
+      this.crossoverDialog.check(league && this.settings.crossover_votes_enabled !== false && this.settings.btn_crossover_enabled !== false);
       applyTileAliases(this.aliases, this.model.keys); // свой ник — на всех плитках
       // Сайтовый список «Участники» — не плитки, обходится отдельно.
       this.applyParticipantColors();
@@ -2080,7 +2075,7 @@ class PlayerNotesManager {
     }
   }
 
-  private processElement(element: Element): void {
+  private processElement(element: Element, league: boolean): void {
     if (this.settings.statistics_enabled === false) {
       this.removeStatisticsElements();
       return;
@@ -2092,7 +2087,7 @@ class PlayerNotesManager {
     const username = nicknameElement.textContent?.trim() || "";
     if (!username) return;
 
-    this.injectPlayerButtons(element, username);
+    this.injectPlayerButtons(element, username, league);
   }
 
   /**
@@ -2127,7 +2122,7 @@ class PlayerNotesManager {
     return allowed;
   }
 
-  private buttonsSignature(username: string, hasMedia: boolean): string {
+  private buttonsSignature(username: string, hasMedia: boolean, league: boolean): string {
     const s = this.settings;
     return [
       // СЫРОЙ ник намеренно: sig — identity для гейта пересборки кнопок, и
@@ -2135,10 +2130,12 @@ class PlayerNotesManager {
       // игрока» → заметка молча не тому (adversarial 26.08.2026, №1).
       // В persistent-лог sig не уходит: точка логирования редактирует сама.
       username,
+      league ? 1 : 0,
       s.btn_stats_enabled === false ? 0 : 1,
       s.btn_note_enabled === false ? 0 : 1,
       s.btn_last_games_enabled === false ? 0 : 1,
       s.btn_crossover_enabled === false ? 0 : 1,
+      s.crossover_votes_enabled === false ? 0 : 1,
       s.btn_hide_video_enabled === false ? 0 : 1,
       // Наличие медиа — часть состава ряда: камера может подключиться позже,
       // и без пересборки кнопка «скрыть камеру» не появилась бы никогда.
@@ -2146,7 +2143,7 @@ class PlayerNotesManager {
     ].join("|");
   }
 
-  private injectPlayerButtons(container: Element, username: string): void {
+  private injectPlayerButtons(container: Element, username: string, league: boolean): void {
     if (this.settings.statistics_enabled === false) {
       this.removeStatisticsElements();
       return;
@@ -2180,7 +2177,7 @@ class PlayerNotesManager {
     // Fallback на плашку остаётся: если сайт когда-нибудь уберёт контейнер,
     // кнопки просто вернутся к старому absolute-поведению, а не исчезнут.
     const iconsHost = container.querySelector<HTMLElement>(SITE.plateContainer) || infoContainer;
-    const sig = this.buttonsSignature(username, hasMedia);
+    const sig = this.buttonsSignature(username, hasMedia, league);
     let iconsGroup = iconsHost.querySelector<HTMLElement>(`.${OWN.playerIcons}`);
 
     if (!iconsGroup || iconsGroup.dataset.pnSig !== sig) {
@@ -2200,15 +2197,15 @@ class PlayerNotesManager {
       else iconsHost.insertBefore(iconsGroup, infoContainer);
 
       const s = this.settings;
-      if (s.btn_stats_enabled !== false) {
+      if (league && s.btn_stats_enabled !== false) {
         const statsButton = this.createStatsButton(username);
         if (statsButton) iconsGroup.appendChild(statsButton);
       }
       if (s.btn_note_enabled !== false) iconsGroup.appendChild(this.createNoteButton(username));
-      if (s.btn_last_games_enabled !== false) {
+      if (league && s.btn_last_games_enabled !== false) {
         iconsGroup.appendChild(this.createLastGamesButton(username));
       }
-      if (s.btn_crossover_enabled !== false) {
+      if (league && s.btn_crossover_enabled !== false) {
         iconsGroup.appendChild(this.createCrossoverButton(username));
       }
       if (s.btn_hide_video_enabled !== false && hasMedia) {
@@ -2265,6 +2262,8 @@ class PlayerNotesManager {
   }
 
   private removeStatisticsElements(): void {
+    this.crossoverDialog.check(false);
+    this.briefingPU.clear();
     // .pn-profile-note-btn обязана сниматься вместе с остальным: пережившая
     // выключение кнопка держит замыкание на СТАРЫЙ инстанс менеджера, и её
     // модалка писала бы всю карту заметок из замороженного this.notes,

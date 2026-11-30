@@ -28,6 +28,7 @@ export const SITE = {
   csrfToken: 'meta[name="csrf-token"]',
   // Игроки и их панели
   player: ".player",
+  seatedPlayer: ".player:not(.judge-player)",
   playerDesktop:
     ".player.desktop-version:not(.judge-player), .player.desktop-version.hidden:not(.judge-player)",
   playerInfo: ".player__info",

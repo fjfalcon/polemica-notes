@@ -1883,6 +1883,8 @@ document.addEventListener("DOMContentLoaded", () => {
     set("btn_note_enabled", items.btn_note_enabled);
     set("btn_last_games_enabled", items.btn_last_games_enabled);
     set("btn_crossover_enabled", items.btn_crossover_enabled);
+    set("crossover_votes_enabled", items.crossover_votes_enabled);
+    set("briefing_first_killed_enabled", items.briefing_first_killed_enabled);
     set("btn_hide_video_enabled", items.btn_hide_video_enabled);
     set("tile_buttons_collapsed", items.tile_buttons_collapsed);
     const lgc = $<HTMLSelectElement>("last_games_count");
@@ -2049,6 +2051,8 @@ document.addEventListener("DOMContentLoaded", () => {
       btn_note_enabled: cb("btn_note_enabled", true),
       btn_last_games_enabled: cb("btn_last_games_enabled", true),
       btn_crossover_enabled: cb("btn_crossover_enabled", true),
+      crossover_votes_enabled: cb("crossover_votes_enabled", true),
+      briefing_first_killed_enabled: cb("briefing_first_killed_enabled", true),
       btn_hide_video_enabled: cb("btn_hide_video_enabled", true),
       tile_buttons_collapsed: cb("tile_buttons_collapsed", false),
       last_games_count: readLastGamesCount($<HTMLSelectElement>("last_games_count")?.value),
@@ -2293,6 +2297,8 @@ document.addEventListener("DOMContentLoaded", () => {
     "btn_note_enabled",
     "btn_last_games_enabled",
     "btn_crossover_enabled",
+    "crossover_votes_enabled",
+    "briefing_first_killed_enabled",
     "btn_hide_video_enabled",
     "tile_buttons_collapsed",
     "last_games_count",

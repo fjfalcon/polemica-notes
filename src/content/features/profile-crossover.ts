@@ -32,6 +32,7 @@ import {
 } from "@core/crossover";
 import { getOwnUserId } from "@core/own-user";
 import { formatCrossover } from "../crossover-view";
+import { pairVotesView } from "../pair-votes";
 import type { Feature } from "@core/feature";
 
 const SCOPE = "profile-cross";
@@ -52,6 +53,7 @@ export function profileIdFromPath(pathname: string): string | null {
 }
 
 let enabled = false;
+let votesEnabled = true;
 let routeId: string | null = null;
 let unsubDom: (() => void) | null = null;
 /**
@@ -87,7 +89,9 @@ async function computeCrossover(profileId: string, myId: number): Promise<Crosso
         return null;
       }
       const full = await completeHistory(profileId, first, oldestDate(mine.rows));
-      const data = crossGames(mine.rows, full.rows, mine.truncated || full.truncated);
+      const data = crossGames(mine.rows, full.rows, mine.truncated || full.truncated, {
+        myId, theirId: Number(profileId),
+      });
       crossCache.set(cacheKey, { at: Date.now(), ttl: GOOD_TTL_MS, data });
       return data;
     } catch (e) {
@@ -169,6 +173,7 @@ async function fillBlock(profileId: string, block: HTMLElement): Promise<void> {
   }
   body.style.opacity = "";
   body.innerHTML = formatCrossover(data);
+  if (votesEnabled && data.voteHistory?.matchIds.length) body.append(pairVotesView(data.voteHistory).body);
 }
 
 /** Маршрут от URL-роутера: id профиля либо null. */
@@ -184,7 +189,8 @@ export const profileCrossoverFeature: Feature = {
   id: "profile-crossover",
   settingKey: "btn_crossover_enabled",
 
-  enable() {
+  enable(ctx) {
+    votesEnabled = ctx.settings.crossover_votes_enabled !== false;
     enabled = true;
     unsubDom = onDomChange((mutations) => {
       for (const m of mutations) {
@@ -196,6 +202,14 @@ export const profileCrossoverFeature: Feature = {
     });
     routeId = profileIdFromPath(location.pathname);
     hiddenFor = null;
+    apply();
+  },
+
+  update(ctx) {
+    const next = ctx.settings.crossover_votes_enabled !== false;
+    if (next === votesEnabled) return;
+    votesEnabled = next;
+    removeBlock();
     apply();
   },
 
