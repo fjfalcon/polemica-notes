@@ -1998,7 +1998,7 @@ class PlayerNotesManager {
           }${escapeHtml(String(game.mmrChange))}</span>
           ${
             game.firstKilled === true
-              ? '<span title="Первый убитый" style="color:#ffd54f;font-weight:600">ПУ</span>'
+              ? '<span title="Убит в первую ночь после нулевого круга" style="color:#ffd54f;font-weight:600">ПУ</span>'
               : ""
           }
         </div>

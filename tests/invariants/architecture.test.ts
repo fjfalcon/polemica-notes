@@ -452,7 +452,7 @@ describe("AGENTS §4 source safety", () => {
   });
 
   test("§4.8/§4.9: match parser prefers game-data and parses before entity decoding", () => {
-    const source = read("src/content/match-data.ts");
+    const source = read("src/core/match-html.ts");
     const gameData = source.indexOf("text.match(/game-data=");
     const legacyDataGame = source.indexOf("text.match(/data-game=");
     const parseRaw = source.indexOf("JSON.parse(m[1])");

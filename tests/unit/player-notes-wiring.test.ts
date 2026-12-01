@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options { "url": "https://polemicagame.com/game" }
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { firstNightMatch } from "../helpers/first-night-match";
 
 /**
  * Проводка дросселя PERF-1 в подписчике player-notes (ревью 07.08.2026:
@@ -522,7 +523,7 @@ describe("окно последних игр", () => {
           return {
             ok: true,
             text: async () =>
-              `<Gamestats :game-data='{"id": ${match[1]}, "firstKilled": ${who}}'></Gamestats>`,
+              `<Gamestats :game-data='${JSON.stringify(firstNightMatch(Number(match[1]), Number(who)))}'></Gamestats>`,
           };
         }
         return { ok: false, status: 404 };
@@ -638,7 +639,7 @@ describe("окно последних игр", () => {
           await gate; // разбор матча «едет»
           return {
             ok: true,
-            text: async () => `<Gamestats :game-data='{"id": 101, "firstKilled": 11}'></Gamestats>`,
+            text: async () => `<Gamestats :game-data='${JSON.stringify(firstNightMatch(101, 11))}'></Gamestats>`,
           };
         }
         return { ok: false, status: 404 };

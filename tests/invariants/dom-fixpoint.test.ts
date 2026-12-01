@@ -20,6 +20,7 @@
  * он сломан сам.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { firstNightMatch } from "../helpers/first-night-match";
 
 vi.mock("@core/env", () => ({
   browser: {
@@ -190,7 +191,7 @@ test("БЫЛ ПУ: только текущая договорка, одна на
   document.body.innerHTML = `<div class="substage current">Ночь</div><div class="substage next">Знакомство мафии</div>
     <div class="player mobile-version"><div class="player__info"><span class="info__name">А</span></div></div>
     <div class="player judge-player"><div class="player__info"><span class="info__name">А</span></div></div>`;
-  const fetcher = vi.fn(async () => ({ ok: true, text: async () => `:game-data='{"firstKilled":101}'` }));
+  const fetcher = vi.fn(async () => ({ ok: true, text: async () => `:game-data='${JSON.stringify(firstNightMatch(11, 101))}'` }));
   vi.stubGlobal("fetch", fetcher);
   const marks = new BriefingFirstKilled(nick => nick === "А" ? 101 : 102, () => true);
   const off = onDomChange(() => marks.sync());

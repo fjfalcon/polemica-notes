@@ -12,6 +12,8 @@
  * воспроизводится, заголовок безвреден (same-origin, без префлайта).
  */
 import { log } from "@core/log";
+import { parseMatchHtml } from "@core/match-html";
+export { parseMatchHtml } from "@core/match-html";
 
 /**
  * Последние распарсенные данные. Событие gameDataParsed не буферизуется:
@@ -29,32 +31,6 @@ export function getLastGameData(): unknown {
 
 export function getMatchId(pathname = location.pathname): string | null {
   return pathname.match(/^\/match\/([^/]+)\/?$/)?.[1] || null;
-}
-
-/**
- * Значение атрибута приходит с HTML-энтити (`&quot;` внутри одинарных кавычек
- * атрибута `:game-data='...'`). Декод через textarea — стандартный безопасный
- * способ: textarea не исполняет разметку.
- */
-function decodeHtmlEntities(raw: string): string {
-  if (!raw.includes("&")) return raw;
-  const textarea = document.createElement("textarea");
-  textarea.innerHTML = raw;
-  return textarea.value;
-}
-
-export function parseMatchHtml(text: string) {
-  // :game-data — текущий контракт, старые имена оставлены на случай отката.
-  const m = text.match(/game-data='([^']+)'/) || text.match(/game-data="([^"]+)"/) ||
-    text.match(/data-game='([^']+)'/) || text.match(/data-game="([^"]+)"/) ||
-    text.match(/:game='([^']+)'/) || text.match(/:game="([^"]+)"/);
-  if (!m) return null;
-  // Parse-first: слепой декод ломает URL с query-параметрами (`&quota=` → `"a=`).
-  try {
-    return JSON.parse(m[1]);
-  } catch {
-    return JSON.parse(decodeHtmlEntities(m[1]));
-  }
 }
 
 export async function parseMatchOnPage(matchId = getMatchId()): Promise<void> {

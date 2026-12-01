@@ -3,9 +3,8 @@
  *
  * Просьба владельца 13.08.2026 — показывать ПУ в списке последних игр
  * (скриншот с пометками «ПУ» от руки). В списке игр профиля этого признака
- * нет: там только роль, результат и очки. Зато страница матча отдаёт разбор
- * целиком, и в нём есть готовое поле `firstKilled` — сразу userId, без
- * реконструкции по событиям ночи.
+ * нет: там только роль, результат и очки. На странице матча `firstKilled`
+ * означает «Первый ушедший»: в №676320 это №5, хотя в первую ночь был промах.
  *
  * Цена вопроса (замер 13.08.2026): страница матча — 31 КБ и ~0.5 с, то есть
  * дешевле одной страницы истории игр. Восемь таких запросов уходят разом, а
@@ -17,6 +16,7 @@
  * номеру, который нужен тултипу на любой странице.
  */
 import { log } from "./log";
+import { parseMatchHtml } from "./match-html";
 
 const SCOPE = "match-brief";
 
@@ -44,25 +44,36 @@ export function resetMatchBriefCache(): void {
   inFlight.clear();
 }
 
-/**
- * Вытащить первого убитого из HTML страницы матча.
- *
- * Разбор идёт по тому же атрибуту, что и у страницы разбора
- * (`<Gamestats :game-data='...'>`), но БЕЗ JSON.parse всего документа: нам
- * нужно одно число, а payload — десятки килобайт на каждый из восьми матчей.
- * Регулярка сужена до участка внутри атрибута, а `&quot;` покрыт отдельной
- * веткой — сайт отдаёт кавычки то так, то так.
- */
+/** Только ночь 1 после нулевого круга. Цель выстрела — место за столом,
+ * а не userId; уход в эту ночь подтверждает итоговая строка игрока. */
 export function parseFirstKilled(html: string): FirstKilled | undefined {
-  const attr =
-    /(?::game-data|data-game|:game)='([^']*)'/.exec(html)?.[1] ??
-    /(?::game-data|data-game|:game)="([^"]*)"/.exec(html)?.[1];
-  if (attr === undefined) return undefined;
-  const m = /(?:"|&quot;)firstKilled(?:"|&quot;)\s*:\s*(null|\d+)/.exec(attr);
-  if (!m) return undefined;
-  if (m[1] === "null") return null;
-  const id = Number(m[1]);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+  let match;
+  try {
+    match = parseMatchHtml(html);
+  } catch {
+    return undefined;
+  }
+  const shots = match?.data?.shots;
+  if (!Array.isArray(shots)) return undefined;
+  const targets = new Set<number>();
+  for (const shot of shots) {
+    if (!Number.isSafeInteger(shot?.night) || shot.night < 1) return undefined;
+    if (shot.night !== 1) continue;
+    if (!Number.isSafeInteger(shot.victim) || shot.victim < 1 ||
+        !Number.isSafeInteger(shot.shooter) || shot.shooter < 1) return undefined;
+    targets.add(shot.victim);
+  }
+  if (targets.size !== 1) return null;
+  if (!Array.isArray(match.players)) return undefined;
+  const victims = match.players.filter(p => targets.has(p?.tablePosition));
+  if (victims.length !== 1) return undefined;
+  const victim = victims[0];
+  // quit_index: день 1 = 1, ночь 1 = 2, день 2 = 3 и т.д. Одной цели
+  // недостаточно: в журнале могли остаться выстрелы не всех стрелявших.
+  if (victim.quit_index === null) return null;
+  if (!Number.isSafeInteger(victim.quit_index)) return undefined;
+  if (victim.quit_index !== 2) return null;
+  return Number.isSafeInteger(victim.id) && victim.id > 0 ? victim.id : undefined;
 }
 
 /**

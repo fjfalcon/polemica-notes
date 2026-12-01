@@ -40,6 +40,7 @@ describe("SSR страницы матча", () => {
     const payload = JSON.parse((m as RegExpExecArray)[1]) as {
       id?: number;
       winnerCode?: number;
+      players?: Array<{ tablePosition: number; id: number; quit_index: number | null }>;
       data?: { players?: unknown[]; votes?: unknown[]; shots?: unknown[]; checks?: unknown[] };
     };
     expect(payload.id, "id матча в payload").toBe(314446);
@@ -52,6 +53,8 @@ describe("SSR страницы матча", () => {
     const player = (data.players as Array<Record<string, unknown>>)[0];
     expect(typeof player.role, "у вложенного игрока role — число").toBe("number");
     expect(typeof player.position, "у вложенного игрока есть position").toBe("number");
+    expect(payload.players?.find(p => p.tablePosition === 2), "№2 убит в первую ночь")
+      .toMatchObject({ id: 6521, quit_index: 2 });
   });
 });
 
