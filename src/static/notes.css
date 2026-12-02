@@ -442,3 +442,11 @@
   padding: 0 8px;
   font: 600 14px/1.6 system-ui, sans-serif;
 }
+.pn-profile-game-badge {
+  align-self: center;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin-inline-start: .35em;
+  object-fit: contain;
+}

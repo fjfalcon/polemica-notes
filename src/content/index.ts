@@ -56,6 +56,7 @@ import { micSyncFeature } from "./features/mic-sync";
 import { profileCrossoverFeature, profileIdFromPath, syncProfileCrossoverRoute } from "./features/profile-crossover";
 import { profileMmrChartFeature, syncProfileMmrRoute } from "./features/profile-mmr-chart";
 import { profilePhotoFeature, syncProfilePhotoRoute } from "./features/profile-photo";
+import { profileGameBadgesFeature } from "./features/profile-game-badges";
 import { searchAvatarsFeature } from "./features/search-avatars";
 import { searchCardAvatarFeature } from "./features/search-card-avatar";
 import { obsRecordFeature, syncObsRecordRoute } from "./features/obs-record";
@@ -112,6 +113,7 @@ const manager = new FeatureManager().register(
   profileCrossoverFeature,
   profileMmrChartFeature,
   profilePhotoFeature,
+  profileGameBadgesFeature,
   searchAvatarsFeature,
   searchCardAvatarFeature,
   tiltButtonFeature,

@@ -29,7 +29,7 @@ vi.mock("@core/env", () => ({
       sync: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
       onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
     },
-    runtime: { id: "test" },
+    runtime: { id: "test", getURL: (file: string) => `https://extension.invalid/${file}` },
   },
 }));
 vi.mock("@core/log", () => ({
@@ -80,6 +80,9 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
       { gameId: 123, gameMode: "league", players: [{ username: "Альфа", id: 11, mmr: 2500 }, { username: "Бета", id: 22, mmr: 1900 }] },
     ]),
     findRatingPlayer: vi.fn(async () => undefined),
+    fetchRatingList: vi.fn(async () => Array.from({ length: 11 }, (_, i) => ({
+      user_id: i + 1, primeMember: i < 10 ? 1 : 0,
+    }))),
     fetchRoleBreakdown: vi.fn(async () => ({
       civilian: { games_count: 30, wins_count: 18 },
       mafia: { games_count: 12, wins_count: 6 },
@@ -94,6 +97,8 @@ import { getOwnUserId } from "@core/own-user";
 import { fetchRoleBreakdown } from "@core/polemica-api";
 import { profileCrossoverFeature, syncProfileCrossoverRoute } from "@content/features/profile-crossover";
 import { profileMmrChartFeature, syncProfileMmrRoute } from "@content/features/profile-mmr-chart";
+import { classifyRoster, profileGameBadgesFeature } from "@content/features/profile-game-badges";
+import { readRatedRows } from "@content/page/profile-games-page";
 import { protocolEmojiFeature, symbolId } from "@content/features/protocol-emoji";
 import { autoReadyFeature } from "@content/features/auto-ready";
 import { tableSummaryFeature } from "@content/panels/table-summary-panel";
@@ -168,6 +173,7 @@ beforeEach(() => {
 afterEach(() => {
   profileCrossoverFeature.disable();
   profileMmrChartFeature.disable();
+  profileGameBadgesFeature.disable();
   protocolEmojiFeature.disable();
   autoReadyFeature.disable();
   tableSummaryFeature.disable();
@@ -218,6 +224,52 @@ test("БЫЛ ПУ: только текущая договорка, одна на
 });
 
 describe("§4 fixpoint: профильные карточки", () => {
+  test("P и PRO стоят у своих строк; нулевой diff — рейтинг, null и лобби не запрашиваются", async () => {
+    window.history.replaceState(null, "", "/profile#games");
+    const games = [
+      { id: 676746, type: "match", game_mode: { value: "league" }, mmr: { mmr_diff: 0 } },
+      { id: 676362, type: "match", game_mode: { value: "league" }, mmr: { mmr_diff: 57 } },
+      { id: 676648, type: "match", game_mode: { value: "league" }, mmr: null },
+      { id: 5, type: "match", game_mode: { value: "lobby" }, mmr: { mmr_diff: 1 } },
+    ];
+    document.body.innerHTML = `<div class="profileGames"><table>${games.map(() =>
+      '<tr class="profileGames__table-body-row"><td><div>Лига</div></td></tr>').join("")}</table></div>`;
+    const root = document.querySelector(".profileGames")!;
+    const rows = [...root.querySelectorAll("tr")];
+    Object.assign(root, { __vue__: { columns: [{ key: "game_mode" }], readyList: games,
+      _vnode: { children: rows.map((elm, i) => ({ elm, key: `profile-game-row-${games[i].id}-${i}` })) },
+    } });
+    const fetcher = vi.fn(async (url: string) => {
+      const id = Number(url.split("/").pop());
+      const players = Array.from({ length: 10 }, (_, i) => ({ id: i + (id === 676746 ? 1 : 2) }));
+      return { ok: true, text: async () => `:game-data='${JSON.stringify({ id, players })}'` };
+    });
+    vi.stubGlobal("fetch", fetcher);
+    profileGameBadgesFeature.enable({} as FeatureContext);
+    const probe = document.querySelector<HTMLScriptElement>('script[src$="/profile-games-page.js"]')!;
+    probe.dataset.pnRatedRows = JSON.stringify(readRatedRows(root));
+    probe.dispatchEvent(new Event("load"));
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(rows.map(r => {
+      const icon = r.querySelector<HTMLImageElement>("img.pn-profile-game-badge");
+      return icon ? [icon.getAttribute("src"), icon.alt] : null;
+    })).toEqual([
+      ["/images/prime-black.svg", "Prime"], ["/images/subscription-star.svg", "Рейтинг (Pro)"], null, null,
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    profileGameBadgesFeature.disable();
+    expect(document.querySelector(".pn-profile-game-badge")).toBeNull();
+  });
+
+  test("отсутствие в топ-1000 и неполный или дублированный состав не означают PRO", () => {
+    const players = Array.from({ length: 10 }, (_, i) => ({ id: i + 1 }));
+    const flags = new Map(players.slice(0, 9).map(p => [String(p.id), true]));
+    expect(classifyRoster({ id: 1, players }, 1, flags)).toBeNull();
+    flags.set("1", false);
+    expect(classifyRoster({ id: 1, players }, 1, flags)).toBe("PRO");
+    expect(classifyRoster({ id: 1, players: players.slice(0, 9) }, 1, flags)).toBeNull();
+    expect(classifyRoster({ id: 1, players: [...players.slice(0, 9), players[0]] }, 1, flags)).toBeNull();
+  });
   test("чужой профиль: «Вместе с вами» рисуется и DOM затихает", async () => {
     mountProfileDom();
     window.history.replaceState(null, "", "/profile/993");

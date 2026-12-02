@@ -441,6 +441,7 @@ export const SITE = {
    * профиля массивом columns — Дата, Тип игры, Роль, MMR, Результат.
    * Колонку MMR ищем по подписи заголовка, а не по номеру.
    */
+  profileGamesRoot: ".profileGames",
   profileGamesHeadItem: ".profileGames__table-head-row-item",
   profileGamesBodyRow: ".profileGames__table-body-row",
   profileGamesBodyItem: ".profileGames__table-body-row-item",

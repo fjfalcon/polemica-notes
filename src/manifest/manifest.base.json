@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Polemica Notes",
-  "version": "10.5.1",
+  "version": "10.6.0",
   "description": "Неофициальное расширение для polemicagame.com: заметки об игроках, статистика, цветные ники, пауза, мьют и разбор матчей.",
   "permissions": [
     "storage",
@@ -28,6 +28,7 @@
         "direct-requeue-page.js",
         "player-volume-page.js",
         "search-counts-page.js",
+        "profile-games-page.js",
         "mic-pin-page.js"
       ],
       "matches": [

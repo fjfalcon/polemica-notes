@@ -20,6 +20,7 @@ import { sanitizeQueueCounts } from "@shared/search-counts";
 export interface RatingPlayer {
   username?: string;
   user_id: number | string;
+  primeMember?: number | boolean;
   /** MMR из рейтинга (живой ответ: число). */
   mmr?: number | string;
 }
@@ -161,7 +162,9 @@ export function fetchRatingList(): Promise<RatingPlayer[]> {
   }
   if (ratingListInFlight) return ratingListInFlight;
 
-  const request = fetch("https://polemicagame.com/ratings/default/get-list?limit=1000")
+  const request = fetch("https://polemicagame.com/ratings/default/get-list?limit=1000", {
+    signal: AbortSignal.timeout(ACTIVE_GAMES_TIMEOUT_MS),
+  })
     .then(async (response) => {
       if (!response.ok) throw new Error(`rating API error: ${response.status}`);
       const data: unknown = await response.json();
