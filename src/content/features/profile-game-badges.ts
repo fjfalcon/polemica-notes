@@ -10,9 +10,10 @@ type Badge = "P" | "PRO";
 const CLASS = "pn-profile-game-badge";
 const cache = new Map<number, { badge: Badge; at: number }>();
 const TTL = 5 * 60_000;
+const PRIME_THRESHOLD = 8;
 
-/** Даже один известный не-Prime исключает Prime. Десять подтверждений нужны
- * для P; неполный рейтинг без отрицательного свидетельства ничего не доказывает. */
+/** Текущий статус мог измениться после игры. PRO ставим только когда
+ * даже с учётом всех неизвестных восьми Prime уже не набрать. */
 export function classifyRoster(match: ReturnType<typeof parseMatchHtml>, id: number,
   members: ReadonlyMap<string, unknown>): Badge | null {
   if (match?.id !== id || !Array.isArray(match.players) || match.players.length !== 10) return null;
@@ -23,8 +24,10 @@ export function classifyRoster(match: ReturnType<typeof parseMatchHtml>, id: num
   }
   if (ids.size !== 10) return null;
   const flags = Array.from(ids, uid => members.get(String(uid)));
-  if (flags.some(flag => flag === 0 || flag === false)) return "PRO";
-  return flags.every(flag => flag === 1 || flag === true) ? "P" : null;
+  const prime = flags.filter(flag => flag === 1 || flag === true).length;
+  if (prime >= PRIME_THRESHOLD) return "P";
+  const nonPrime = flags.filter(flag => flag === 0 || flag === false).length;
+  return flags.length - nonPrime < PRIME_THRESHOLD ? "PRO" : null;
 }
 
 let off: (() => void) | null = null;

@@ -81,7 +81,7 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
     ]),
     findRatingPlayer: vi.fn(async () => undefined),
     fetchRatingList: vi.fn(async () => Array.from({ length: 11 }, (_, i) => ({
-      user_id: i + 1, primeMember: i < 10 ? 1 : 0,
+      user_id: i + 1, primeMember: i < 8 ? 1 : 0,
     }))),
     fetchRoleBreakdown: vi.fn(async () => ({
       civilian: { games_count: 30, wins_count: 18 },
@@ -263,10 +263,16 @@ describe("§4 fixpoint: профильные карточки", () => {
 
   test("отсутствие в топ-1000 и неполный или дублированный состав не означают PRO", () => {
     const players = Array.from({ length: 10 }, (_, i) => ({ id: i + 1 }));
-    const flags = new Map(players.slice(0, 9).map(p => [String(p.id), true]));
+    const flags = new Map(players.slice(0, 7).map(p => [String(p.id), true]));
+    flags.set("9", false);
+    flags.set("10", false);
     expect(classifyRoster({ id: 1, players }, 1, flags)).toBeNull();
-    flags.set("1", false);
+    flags.set("8", false);
     expect(classifyRoster({ id: 1, players }, 1, flags)).toBe("PRO");
+    flags.set("8", true);
+    flags.delete("9");
+    flags.delete("10");
+    expect(classifyRoster({ id: 1, players }, 1, flags)).toBe("P");
     expect(classifyRoster({ id: 1, players: players.slice(0, 9) }, 1, flags)).toBeNull();
     expect(classifyRoster({ id: 1, players: [...players.slice(0, 9), players[0]] }, 1, flags)).toBeNull();
   });
