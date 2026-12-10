@@ -450,3 +450,27 @@
   margin-inline-start: .35em;
   object-fit: contain;
 }
+.pn-lobby-player-search {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #232832;
+  color: #fff;
+  font: 15px/1.45 system-ui, sans-serif;
+  text-align: left;
+}
+.pn-lobby-player-search summary, .pn-lobby-player-search button { cursor: pointer; }
+.pn-lobby-player-search form { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.pn-lobby-player-search input, .pn-lobby-player-search button {
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: #fff;
+  color: #20242c;
+  font: inherit;
+}
+.pn-lobby-player-search ul { max-height: 12em; overflow-y: auto; margin: 0; padding-left: 1.4em; }
+.pn-lobby-player-search li { overflow-wrap: anywhere; }

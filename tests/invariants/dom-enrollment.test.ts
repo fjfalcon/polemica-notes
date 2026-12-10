@@ -144,6 +144,7 @@ describe("зачисление DOM-подписчиков (§4, механика
     const COVERED_COUNTS: Record<string, number> = {
       "src/content/features/auto-ready.ts": 1,
       "src/content/features/hide-rating.ts": 1,
+      "src/content/features/lobby-player-search.ts": 1,
       "src/content/features/match-stats.ts": 1,
       "src/content/features/mic-sync.ts": 1,
       "src/content/features/player-action-keys.ts": 1,
@@ -179,6 +180,7 @@ describe("зачисление DOM-подписчиков (§4, механика
     expect([...coveredByFixpoint()]).toEqual([
       "src/content/features/auto-ready.ts",
       "src/content/features/hide-rating.ts",
+      "src/content/features/lobby-player-search.ts",
       "src/content/features/match-stats.ts",
       "src/content/features/mic-sync.ts",
       "src/content/features/player-action-keys.ts",

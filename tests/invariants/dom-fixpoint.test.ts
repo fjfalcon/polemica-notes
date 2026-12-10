@@ -94,7 +94,8 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
 import { domObserver, onDomChange } from "@core/dom";
 import { log } from "@core/log";
 import { getOwnUserId } from "@core/own-user";
-import { fetchRoleBreakdown } from "@core/polemica-api";
+import { fetchActiveGames, fetchRoleBreakdown } from "@core/polemica-api";
+import { lobbyPlayerSearchFeature, syncLobbyPlayerSearch } from "@content/features/lobby-player-search";
 import { profileCrossoverFeature, syncProfileCrossoverRoute } from "@content/features/profile-crossover";
 import { profileMmrChartFeature, syncProfileMmrRoute } from "@content/features/profile-mmr-chart";
 import { classifyRoster, profileGameBadgesFeature } from "@content/features/profile-game-badges";
@@ -184,12 +185,57 @@ afterEach(() => {
   hideRatingFeature.disable();
   playerActionKeysFeature.disable();
   tiltButtonFeature.disable();
+  lobbyPlayerSearchFeature.disable();
   queueCountsRefreshFeature.disable();
   roomQueueCountsFeature.disable();
   matchStatsFeature.disable();
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("Поиск по нику: главная и список лобби, все столы, без ушедших и ложного «не найден»", async () => {
+  window.history.replaceState(null, "", "/");
+  document.body.innerHTML = '<div class="p-main__hero"></div>';
+  lobbyPlayerSearchFeature.enable({} as FeatureContext);
+  expect((await driveToFixpoint()).settled).toBe(true);
+  const search = document.querySelector<HTMLDetailsElement>(".p-main__hero details")!;
+  const input = search.querySelector("input")!;
+  const output = search.querySelector('[role="status"]')!;
+  const games = vi.mocked(fetchActiveGames);
+  const type = (query: string) => {
+    input.value = query;
+    input.dispatchEvent(new Event("input"));
+  };
+  games.mockResolvedValueOnce([
+    { gameId: 1, name: "Друзья", gameIsStarted: false, players: [{ username: "Альфа 2", quit: false }] },
+    { gameId: 2, gameIsStarted: true, players: [{ username: "Альфа", quit: false }, { username: "Альфа 3", quit: true }] },
+  ]);
+  type(" аЛьФА ");
+  await Promise.resolve();
+  expect([...output.querySelectorAll("li")].map(el => el.textContent)).toEqual([
+    "Альфа — Стол №2 · идёт игра", "Альфа 2 — Стол №1 · Друзья · набор",
+  ]);
+  games.mockRejectedValueOnce(new Error("offline"));
+  type("Аль");
+  await Promise.resolve();
+  expect(output.textContent).toContain("Не удалось");
+  type("Нет такого");
+  await Promise.resolve();
+  expect(output.textContent).toContain("не найден");
+  let resolveGames!: (games: unknown[]) => void;
+  games.mockImplementationOnce(() => new Promise(resolve => { resolveGames = resolve; }));
+  type("Бета");
+  window.history.replaceState(null, "", "/game-search");
+  document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
+  // Ответ пришёл после замены контейнера, но до прохода общего наблюдателя.
+  resolveGames([{ gameId: 3, players: [{ username: "Бета", quit: false }] }]);
+  expect((await driveToFixpoint()).settled).toBe(true);
+  expect(document.querySelector(".p-play__lobby-table")?.previousElementSibling).toBe(search);
+  expect(output.textContent).toBe("Бета — Стол №3");
+  window.history.replaceState(null, "", "/game");
+  syncLobbyPlayerSearch();
+  expect(search.isConnected).toBe(false);
 });
 
 test("БЫЛ ПУ: только текущая договорка, одна надпись; пересадка и смена фазы её снимают", async () => {

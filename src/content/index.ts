@@ -20,6 +20,7 @@ import { getOwnUserId } from "@core/own-user";
 import { setupMicPin } from "./mic-pin";
 
 import { searchFeature } from "./features/search";
+import { lobbyPlayerSearchFeature, syncLobbyPlayerSearch } from "./features/lobby-player-search";
 import { autoStartFeature } from "./features/auto-start";
 import { autoReadyFeature } from "./features/auto-ready";
 import { cameraHealthFeature } from "./features/camera-health";
@@ -71,6 +72,7 @@ setupDirectRequeue();
 
 const manager = new FeatureManager().register(
   searchFeature,
+  lobbyPlayerSearchFeature,
   autoStartFeature,
   // Скрыть рейтинг — до фич, которые ждут storage: метки колонки и строки
   // MMR не должны ждать загрузки заметок.
@@ -149,6 +151,7 @@ function setupUrlRouter(extensionEnabledAtBoot: boolean): void {
     const onSearch =
       location.pathname === "/game-search" || location.pathname.startsWith("/game-search/");
     syncQueueGuardRoute(onSearch);
+    syncLobbyPlayerSearch();
     syncConnectionDiagRoute(onSearch);
     syncProfileCrossoverRoute(profileIdFromPath(location.pathname));
     syncProfileMmrRoute(profileIdFromPath(location.pathname));
