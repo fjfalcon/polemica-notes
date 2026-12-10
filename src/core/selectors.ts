@@ -149,7 +149,7 @@ export const SITE = {
   searchProfileMain: ".p-play__profile-main",
   homeHero: ".p-main__hero",
   searchLobbyTable: ".p-play__lobby-table",
-  lobbyNameInput: "input.p-play__lobby-search-input",
+  lobbyNameInput: ".p-play__lobby-search > label > input.p-play__lobby-search-input",
   /** Кнопка «Профиль» в той же карточке (bundle/game-search, 11.11.2026): за ней — «У меня тильт». */
   searchProfileButtonLink: ".p-play__profile-btn",
   /** Аватар в шапке сайта — это сам пользователь (`getUserAvatarUrl(user.avatar,"100x")`). */

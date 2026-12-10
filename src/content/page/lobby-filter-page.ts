@@ -1,6 +1,6 @@
 import { SITE } from "@core/selectors";
 
-type Lobby = { players?: Array<{ username?: string; quit?: boolean }> };
+type Lobby = { players?: Array<{ username?: string }> };
 interface ListVm {
   $options: { name?: string };
   $children: ListVm[];
@@ -51,7 +51,7 @@ export function attachLobbyFilter(form: HTMLElement): void {
       filtered.getter = function () {
         const all = original.call(this);
         return all.filter(lobby => this.checkLobbyVisibility(lobby) && lobby.players?.some(player =>
-          !player.quit && player.username?.toLowerCase().includes(query)));
+          player.username?.toLowerCase().includes(query)));
       };
       const invalidate = () => {
         filtered.dirty = watchers.pagedLobbyList.dirty = watchers.totalPages.dirty = true;

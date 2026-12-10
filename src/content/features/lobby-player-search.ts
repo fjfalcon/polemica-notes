@@ -22,8 +22,8 @@ function findSeats(games: unknown[], query: string): Match[] {
     const table = [`Стол №${game.gameId}`, name, phase].filter(Boolean).join(" · ");
     for (const player of game.players) {
       if (!player || typeof player.username !== "string") throw new Error("Invalid player");
-      if (!player.quit && player.username.toLowerCase().includes(query)) {
-        matches.push({ nick: player.username, table });
+      if (player.username.toLowerCase().includes(query)) {
+        matches.push({ nick: player.username, table: player.quit ? `${table} · выбыл` : table });
       }
     }
   }
@@ -35,14 +35,15 @@ let offDom: (() => void) | null = null;
 let panel: ReturnType<typeof makePanel> | null = null;
 let historyEnabled = true;
 let draft = "";
+let editing = false; // Как и draft, незаписанный ввод переживает замену строки сайтом.
 
-function makePanel(anchor: Element, home: boolean) {
+function makePanel(anchor: Element, home: boolean, original: HTMLInputElement | null) {
   const root = document.createElement("form");
   root.className = "pn-lobby-player-search";
   const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "search";
-  input.placeholder = "Найти игрока за столом…";
+  input.placeholder = original ? "Ник игрока…" : "Найти игрока за столом…";
   input.setAttribute("aria-label", input.placeholder);
   input.autocomplete = "off";
   input.maxLength = MAX_NICK_LENGTH;
@@ -51,34 +52,21 @@ function makePanel(anchor: Element, home: boolean) {
   recent.className = "pn-lobby-recent";
   const output = document.createElement("div");
   output.setAttribute("role", "status");
-  const original = !home ? anchor.parentElement?.querySelector<HTMLInputElement>(SITE.lobbyNameInput) : null;
   const originalLabel = original?.closest("label");
-  const bar = originalLabel?.parentElement;
-  let resize: ResizeObserver | undefined;
-  if (bar && original && originalLabel) {
-    // Те же классы: темы, шрифт и лупу выбирает сам сайт. Ширину задаёт
-    // верхняя строка — справа от неё есть «Создать лобби» переменной ширины.
-    root.classList.add(...bar.classList);
+  if (original && originalLabel) {
+    // Первое поле и его обработчики остаются у сайта; второе — сосед в том же ряду.
     root.dataset.pnNative = "";
     label.className = originalLabel.className;
     input.className = original.className;
-    const align = () => {
-      const width = original.getBoundingClientRect().width;
-      if (width > 0) label.style.width = `${width}px`;
-    };
-    align();
-    resize = new ResizeObserver(align);
-    resize.observe(original);
   }
   label.append(input);
   root.append(label, recent, output);
   if (home) anchor.append(root);
-  else if (bar) bar.after(root);
+  else if (originalLabel) originalLabel.after(root);
   else anchor.before(root);
 
   let live = true;
   let generation = 0;
-  let editing = false;
   let offHistory: (() => void) | null = null;
   const commit = () => {
     if (!editing) return;
@@ -176,10 +164,9 @@ function makePanel(anchor: Element, home: boolean) {
   if (input.value) void search();
   window.addEventListener("pagehide", commit);
   return {
-    root, anchor, home, syncHistory,
+    root, input, anchor, original, home, syncHistory,
     remove() {
       live = false;
-      resize?.disconnect();
       root.removeEventListener("focusout", onFocusOut);
       window.removeEventListener("pagehide", commit);
       offHistory?.();
@@ -194,10 +181,20 @@ export function syncLobbyPlayerSearch(): void {
   const home = location.pathname === "/";
   const anchor = home ? document.querySelector(SITE.homeHero)
     : isSearchPath(location.pathname) ? document.querySelector(SITE.searchLobbyTable) : null;
-  if (panel && panel.anchor === anchor && panel.root.isConnected && panel.home === home) return;
+  const original = !home ? anchor?.parentElement?.querySelector<HTMLInputElement>(SITE.lobbyNameInput) ?? null : null;
+  if (panel && panel.anchor === anchor && panel.original === original && panel.root.isConnected && panel.home === home) return;
+  const focused = panel && document.activeElement === panel.input ? panel.input : null;
+  const selection = focused ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] as const : null;
   panel?.remove();
-  if (!home && !isSearchPath(location.pathname)) draft = "";
-  panel = anchor ? makePanel(anchor, home) : null;
+  if (!home && !isSearchPath(location.pathname)) {
+    draft = "";
+    editing = false;
+  }
+  panel = anchor ? makePanel(anchor, home, original) : null;
+  if (panel && selection) {
+    panel.input.focus({ preventScroll: true });
+    panel.input.setSelectionRange(selection[0], selection[1], selection[2] ?? "none");
+  }
 }
 
 export const lobbyPlayerSearchFeature: Feature = {
@@ -211,6 +208,7 @@ export const lobbyPlayerSearchFeature: Feature = {
   update({ settings }) {
     if (historyEnabled === settings.lobby_player_history_enabled) return;
     historyEnabled = settings.lobby_player_history_enabled;
+    if (!historyEnabled) editing = false;
     panel?.syncHistory();
   },
   disable() {
@@ -219,5 +217,6 @@ export const lobbyPlayerSearchFeature: Feature = {
     panel?.remove();
     panel = null;
     draft = "";
+    editing = false;
   },
 };

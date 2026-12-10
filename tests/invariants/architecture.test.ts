@@ -659,6 +659,7 @@ describe("settings, release and manifest consistency", () => {
         "p-play__profile-main",
         // Пустой результат фильтра по нику вместо штатного «Создай первое лобби».
         "p-play__lobby-table",
+        "p-play__lobby-search",
         "p-play__lobby-empty-msg",
         "p-play__lobby-empty",
         // НАША разметка с общими именами: внутри .player-stats / .pn-tooltip.

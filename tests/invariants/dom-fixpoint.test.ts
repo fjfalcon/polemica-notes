@@ -21,6 +21,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { firstNightMatch } from "../helpers/first-night-match";
+import { sendRuntime } from "@core/messaging";
 
 vi.mock("@core/env", () => ({
   browser: {
@@ -194,7 +195,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("Поиск по нику: главная и список лобби, все столы, без ушедших и ложного «не найден»", async () => {
+test("Поиск по нику: весь состав, включая выбывших; два соседних поля в строке лобби", async () => {
   window.history.replaceState(null, "", "/");
   document.body.innerHTML = '<div class="p-main__hero"></div>';
   lobbyPlayerSearchFeature.enable({ settings: { lobby_player_history_enabled: true } } as FeatureContext);
@@ -215,6 +216,7 @@ test("Поиск по нику: главная и список лобби, вс�
   await Promise.resolve();
   expect([...output.querySelectorAll("li")].map(el => el.textContent)).toEqual([
     "Альфа — Стол №2 · идёт игра", "Альфа 2 — Стол №1 · Друзья · набор",
+    "Альфа 3 — Стол №2 · идёт игра · выбыл",
   ]);
   games.mockRejectedValueOnce(new Error("offline"));
   type("Аль");
@@ -235,9 +237,26 @@ test("Поиск по нику: главная и список лобби, вс�
   const mounted = document.querySelector(".p-play__lobby-table")?.previousElementSibling;
   expect(mounted?.querySelector("input")?.value).toBe("Бета");
   expect(mounted?.querySelector('[role="status"]')?.textContent).toBe("Бета — Стол №3");
+  const temporary = mounted!.querySelector("input")!;
+  temporary.focus();
+  temporary.setSelectionRange(1, 3);
+  temporary.oninput!.call(temporary, { isTrusted: true } as InputEvent);
+  const bar = document.createElement("div");
+  bar.className = "p-play__lobby-search";
+  bar.innerHTML = '<label><input class="p-play__lobby-search-input" value="ПЛ"></label><button>Создать лобби</button>';
+  mounted!.before(bar);
+  expect((await driveToFixpoint()).settled).toBe(true);
+  const pair = bar.querySelectorAll("input");
+  expect([...pair].map(el => el.value)).toEqual(["ПЛ", "Бета"]);
+  expect(bar.children[1].matches(".pn-lobby-player-search")).toBe(true);
+  expect(document.activeElement).toBe(pair[1]);
+  expect([pair[1].selectionStart, pair[1].selectionEnd]).toEqual([1, 3]);
+  pair[1].form!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(sendRuntime).toHaveBeenCalledWith({ type: "lobby_player_history", action: "remember", nick: "Бета" });
   window.history.replaceState(null, "", "/game");
   syncLobbyPlayerSearch();
-  expect(mounted?.isConnected).toBe(false);
+  expect(bar.contains(pair[0])).toBe(true);
+  expect(pair[1].isConnected).toBe(false);
 });
 
 test("БЫЛ ПУ: только текущая договорка, одна надпись; пересадка и смена фазы её снимают", async () => {
