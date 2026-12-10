@@ -29,6 +29,7 @@ export default defineConfig({
     // Громкость игроков: вызывает метод плитки сайта updateVolumeIcon, лениво.
     "player-volume-page": "src/content/page/player-volume-page.ts",
     "search-counts-page": "src/content/page/search-counts-page.ts",
+    "lobby-filter-page": "src/content/page/lobby-filter-page.ts",
     "profile-games-page": "src/content/page/profile-games-page.ts",
     "room-probe-inject": "src/content/page/room-probe-inject.ts",
     // «Брать только выбранный микрофон»: обёртка getUserMedia в мире страницы

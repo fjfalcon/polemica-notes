@@ -657,6 +657,10 @@ describe("settings, release and manifest consistency", () => {
         "participants-name",
         // «У меня тильт» (11.11.2026): угол карточки поиска, поверх её :after.
         "p-play__profile-main",
+        // Пустой результат фильтра по нику вместо штатного «Создай первое лобби».
+        "p-play__lobby-table",
+        "p-play__lobby-empty-msg",
+        "p-play__lobby-empty",
         // НАША разметка с общими именами: внутри .player-stats / .pn-tooltip.
         "player-icons",
         "mmr",

@@ -1,4 +1,7 @@
 import { onDomChange } from "@core/dom";
+import { browser } from "@core/env";
+import { MAX_NICK_LENGTH, watchLobbyHistory } from "@core/lobby-history";
+import { sendRuntime } from "@core/messaging";
 import type { Feature } from "@core/feature";
 import { fetchActiveGames } from "@core/polemica-api";
 import { SITE } from "@core/selectors";
@@ -29,39 +32,104 @@ function findSeats(games: unknown[], query: string): Match[] {
 }
 
 let offDom: (() => void) | null = null;
-let panel: HTMLDetailsElement | null = null;
+let panel: ReturnType<typeof makePanel> | null = null;
+let historyEnabled = true;
+let draft = "";
 
-function makePanel(): HTMLDetailsElement {
-  const root = document.createElement("details");
+function makePanel(anchor: Element, home: boolean) {
+  const root = document.createElement("form");
   root.className = "pn-lobby-player-search";
-  const title = document.createElement("summary");
-  title.textContent = "Найти игрока за столом";
-  const form = document.createElement("form");
+  const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "search";
-  input.placeholder = "Ник или часть ника";
+  input.placeholder = "Найти игрока за столом…";
   input.setAttribute("aria-label", input.placeholder);
   input.autocomplete = "off";
-  const submit = document.createElement("button");
-  submit.type = "submit";
-  submit.textContent = "Найти";
+  input.maxLength = MAX_NICK_LENGTH;
+  input.value = draft;
+  const recent = document.createElement("div");
+  recent.className = "pn-lobby-recent";
   const output = document.createElement("div");
   output.setAttribute("role", "status");
-  form.append(input, submit);
-  root.append(title, form, output);
+  const original = !home ? anchor.parentElement?.querySelector<HTMLInputElement>(SITE.lobbyNameInput) : null;
+  const originalLabel = original?.closest("label");
+  const bar = originalLabel?.parentElement;
+  let resize: ResizeObserver | undefined;
+  if (bar && original && originalLabel) {
+    // Те же классы: темы, шрифт и лупу выбирает сам сайт. Ширину задаёт
+    // верхняя строка — справа от неё есть «Создать лобби» переменной ширины.
+    root.classList.add(...bar.classList);
+    root.dataset.pnNative = "";
+    label.className = originalLabel.className;
+    input.className = original.className;
+    const align = () => {
+      const width = original.getBoundingClientRect().width;
+      if (width > 0) label.style.width = `${width}px`;
+    };
+    align();
+    resize = new ResizeObserver(align);
+    resize.observe(original);
+  }
+  label.append(input);
+  root.append(label, recent, output);
+  if (home) anchor.append(root);
+  else if (bar) bar.after(root);
+  else anchor.before(root);
 
+  let live = true;
   let generation = 0;
+  let editing = false;
+  let offHistory: (() => void) | null = null;
+  const commit = () => {
+    if (!editing) return;
+    editing = false;
+    const nick = input.value.trim();
+    if (historyEnabled && nick) void sendRuntime({ type: "lobby_player_history", action: "remember", nick });
+  };
+  function syncHistory(): void {
+    if (!historyEnabled) {
+      editing = false;
+      offHistory?.();
+      offHistory = null;
+      recent.replaceChildren();
+    } else if (!offHistory) {
+      offHistory = watchLobbyHistory(nicks => {
+        recent.replaceChildren(...nicks.map(nick => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = nick;
+          // При выборе мышью сохраняем фокус в строке до click: иначе blur
+          // успевает записать запрос и перерисовать кнопки между down и up.
+          button.onmousedown = event => {
+            if (event.button === 0 && document.activeElement === input) event.preventDefault();
+          };
+          button.onclick = event => {
+            if (!event.isTrusted) return;
+            commit();
+            input.value = nick;
+            editing = true;
+            commit();
+            void search();
+          };
+          return button;
+        }));
+      });
+    }
+  }
   async function search(): Promise<void> {
+    draft = input.value;
     const current = ++generation;
     const query = input.value.trim().toLowerCase();
-    if (!query) {
+    const applied = !home && !root.dispatchEvent(new Event("pn-lobby-filter", { cancelable: true }));
+    root.toggleAttribute("data-pn-filtered", applied && !!query);
+    if (applied || !query) {
       output.replaceChildren();
       return;
     }
     output.textContent = "Проверяем столы…";
     try {
       const games = await fetchActiveGames();
-      if (current !== generation || panel !== root) return;
+      if (current !== generation || !live) return;
       const rows = findSeats(games, query);
       if (!rows.length) {
         output.textContent = "За активными столами ник не найден.";
@@ -75,23 +143,50 @@ function makePanel(): HTMLDetailsElement {
       }
       output.replaceChildren(list);
     } catch {
-      if (current === generation && panel === root) {
-        output.textContent = "Не удалось проверить столы. Нажмите «Найти», чтобы повторить.";
+      if (current === generation && live) {
+        output.textContent = "Не удалось проверить столы. Нажмите Enter, чтобы повторить.";
       }
     }
   }
-  input.oninput = () => void search();
-  form.onsubmit = (event) => {
-    event.preventDefault();
+  input.oninput = event => {
+    editing = event.isTrusted;
     void search();
   };
-  root.ontoggle = () => {
-    if (root.open) {
-      input.focus();
-      if (input.value.trim()) void search();
-    }
+  const onFocusOut = (event: FocusEvent) => {
+    if (event.relatedTarget instanceof Node && recent.contains(event.relatedTarget)) return;
+    commit();
   };
-  return root;
+  root.addEventListener("focusout", onFocusOut);
+  root.onsubmit = (event) => {
+    event.preventDefault();
+    commit();
+    void search();
+  };
+  if (!home) {
+    const script = document.createElement("script");
+    script.src = browser.runtime.getURL("lobby-filter-page.js");
+    script.onload = () => {
+      script.remove();
+      if (live && input.value.trim()) void search();
+    };
+    script.onerror = () => script.remove(); // запасной поиск по API
+    root.append(script);
+  }
+  syncHistory();
+  if (input.value) void search();
+  window.addEventListener("pagehide", commit);
+  return {
+    root, anchor, home, syncHistory,
+    remove() {
+      live = false;
+      resize?.disconnect();
+      root.removeEventListener("focusout", onFocusOut);
+      window.removeEventListener("pagehide", commit);
+      offHistory?.();
+      root.dispatchEvent(new Event("pn-lobby-release"));
+      root.remove();
+    },
+  };
 }
 
 export function syncLobbyPlayerSearch(): void {
@@ -99,28 +194,30 @@ export function syncLobbyPlayerSearch(): void {
   const home = location.pathname === "/";
   const anchor = home ? document.querySelector(SITE.homeHero)
     : isSearchPath(location.pathname) ? document.querySelector(SITE.searchLobbyTable) : null;
-  if (!anchor) {
-    panel?.remove();
-    panel = null;
-    return;
-  }
-  if (home ? panel?.parentElement === anchor : anchor.previousElementSibling === panel && panel !== null) return;
-  panel ??= makePanel();
-  if (home) anchor.append(panel);
-  else anchor.before(panel);
+  if (panel && panel.anchor === anchor && panel.root.isConnected && panel.home === home) return;
+  panel?.remove();
+  if (!home && !isSearchPath(location.pathname)) draft = "";
+  panel = anchor ? makePanel(anchor, home) : null;
 }
 
 export const lobbyPlayerSearchFeature: Feature = {
   id: "lobby-player-search",
-  settingKey: null,
-  enable() {
+  settingKey: "lobby_player_search_enabled",
+  enable({ settings }) {
+    historyEnabled = settings.lobby_player_history_enabled;
     offDom = onDomChange(syncLobbyPlayerSearch);
     syncLobbyPlayerSearch();
+  },
+  update({ settings }) {
+    if (historyEnabled === settings.lobby_player_history_enabled) return;
+    historyEnabled = settings.lobby_player_history_enabled;
+    panel?.syncHistory();
   },
   disable() {
     offDom?.();
     offDom = null;
     panel?.remove();
     panel = null;
+    draft = "";
   },
 };

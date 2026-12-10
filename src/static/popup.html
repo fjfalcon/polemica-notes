@@ -28,6 +28,8 @@
             font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
         }
 
+        #lobby_player_recent { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; }
+        #lobby_player_recent button { max-width: 100%; overflow-wrap: anywhere; }
         /* Шапка */
         .hdr {
             flex: 0 0 auto;
@@ -309,6 +311,16 @@
             </div>
             <div class="row child"><span>Пропускать «Покинуть лобби»<span class="hint">подтверждать модалку выхода из игры автоматически. Выключите — расширение остановится на модалке и продолжит после вашего подтверждения</span></span>
                 <label class="switch"><input type="checkbox" id="postgame_skip_confirm_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="sub">Поиск игрока</div>
+            <div class="row"><span>Поиск по нику за столами<span class="hint">на главной и под «Найти игру»; фильтрует лобби со всех страниц</span></span>
+                <label class="switch"><input type="checkbox" id="lobby_player_search_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="row child"><span>Запоминать последние четыре ника<span class="hint">Enter или выход из строки сохраняет запрос для быстрого выбора</span></span>
+                <label class="switch"><input type="checkbox" id="lobby_player_history_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="row"><span>Недавние ники<span class="hint">нажмите × рядом с ником, чтобы удалить его</span></span>
+                <div id="lobby_player_recent"></div>
             </div>
             <div class="sub">Очередь</div>
             <div class="row"><span>Кнопка «↻ Обновить» счётчиков<span class="hint">на странице поиска рядом с «Играть»: перечитывает, сколько человек за столами («Обычный 8/10»…). Сайт сам обновляет их только во время поиска</span></span>

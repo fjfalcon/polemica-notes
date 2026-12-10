@@ -41,6 +41,7 @@ import { formatKeyCode, isModifierCode } from "@core/keyboard";
 // Список углов — общий с content-скриптом (см. shared/nick-plate).
 import { PLATE_POSITIONS } from "@shared/nick-plate";
 import { setupPlayerSearch } from "./player-search";
+import { setupLobbyHistory } from "./lobby-history";
 import { setupOwnAvatarSection } from "./own-avatar-section";
 import { mountCalm } from "@core/calm-ui";
 import {
@@ -162,6 +163,7 @@ const SCOPE = "popup";
 document.addEventListener("DOMContentLoaded", () => {
   installErrorCapture("popup");
   setupPlayerSearch();
+  setupLobbyHistory();
   setupOwnAvatarSection();
   // Вкладка «Тильт»: упражнения для успокоения; крутятся, только пока вкладка открыта.
   {
@@ -1935,6 +1937,8 @@ document.addEventListener("DOMContentLoaded", () => {
     set("search_card_avatar_enabled", items.search_card_avatar_enabled);
     set("tilt_button_enabled", items.tilt_button_enabled);
     set("queue_counts_refresh_enabled", items.queue_counts_refresh_enabled);
+    set("lobby_player_search_enabled", items.lobby_player_search_enabled);
+    set("lobby_player_history_enabled", items.lobby_player_history_enabled);
     set("room_queue_counts_enabled", items.room_queue_counts_enabled);
     set("tilt_mode_enabled", items.tilt_mode_enabled);
     syncTiltMode();
@@ -2124,6 +2128,8 @@ document.addEventListener("DOMContentLoaded", () => {
       search_card_avatar_enabled: cb("search_card_avatar_enabled", true),
       tilt_button_enabled: cb("tilt_button_enabled", true),
       queue_counts_refresh_enabled: cb("queue_counts_refresh_enabled", true),
+      lobby_player_search_enabled: cb("lobby_player_search_enabled", true),
+      lobby_player_history_enabled: cb("lobby_player_history_enabled", true),
       room_queue_counts_enabled: cb("room_queue_counts_enabled", true),
       tilt_mode_enabled: cb("tilt_mode_enabled", true),
       own_avatar_source:
@@ -2265,6 +2271,8 @@ document.addEventListener("DOMContentLoaded", () => {
     "search_card_avatar_enabled",
     "tilt_button_enabled",
     "queue_counts_refresh_enabled",
+    "lobby_player_search_enabled",
+    "lobby_player_history_enabled",
     "room_queue_counts_enabled",
     "tilt_mode_enabled",
     "own_avatar_source",

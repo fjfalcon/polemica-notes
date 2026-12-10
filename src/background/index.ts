@@ -10,6 +10,7 @@ import { handleInstalled } from "./onboarding";
 import { installStoreUpdate, requestStoreUpdate } from "./store-update";
 import { handleRelayMessage } from "./twitch-relay";
 import { onMessage, sendToTab } from "@core/messaging";
+import { cleanRecent, LOBBY_HISTORY } from "@core/lobby-history";
 import { isGameRoomPath } from "@shared/routes";
 import { getSettings, getSetting, onSettingsChanged } from "@core/settings";
 import {
@@ -834,7 +835,20 @@ async function handleObsQuery(
   }
 }
 
+let historyWrites = Promise.resolve();
 onMessage((msg: ExtMessage, sender) => {
+  if ("type" in msg && msg.type === "lobby_player_history") {
+    const [nick] = cleanRecent([msg.nick]);
+    if (!nick || (msg.action !== "remember" && msg.action !== "remove")) return Promise.resolve(false);
+    const write = historyWrites.then(async () => {
+      const data = await browser.storage.local.get(LOBBY_HISTORY);
+      const recent = cleanRecent(data[LOBBY_HISTORY]).filter(n => n.toLowerCase() !== nick.toLowerCase());
+      if (msg.action === "remember") recent.unshift(nick);
+      await browser.storage.local.set({ [LOBBY_HISTORY]: recent.slice(0, 4) });
+    });
+    historyWrites = write.catch(() => {});
+    return write.then(() => true, () => false);
+  }
   if ("type" in msg && msg.type === "apply_store_update") {
     return requestStoreUpdate();
   }

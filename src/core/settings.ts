@@ -166,6 +166,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Кнопка «↻ Обновить» счётчиков столов: только читает публичные числа,
   // за игрока ничего не делает — включено по умолчанию (12.11.2026).
   queue_counts_refresh_enabled: true,
+  lobby_player_search_enabled: true,
+  lobby_player_history_enabled: true,
   // «А что там в очереди» в игре: публичные числа, в очередь не заходит.
   room_queue_counts_enabled: true,
   // Выключено по умолчанию (решение владельца, 31.07.2026): фича совершает

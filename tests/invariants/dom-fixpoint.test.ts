@@ -197,9 +197,9 @@ afterEach(() => {
 test("Поиск по нику: главная и список лобби, все столы, без ушедших и ложного «не найден»", async () => {
   window.history.replaceState(null, "", "/");
   document.body.innerHTML = '<div class="p-main__hero"></div>';
-  lobbyPlayerSearchFeature.enable({} as FeatureContext);
+  lobbyPlayerSearchFeature.enable({ settings: { lobby_player_history_enabled: true } } as FeatureContext);
   expect((await driveToFixpoint()).settled).toBe(true);
-  const search = document.querySelector<HTMLDetailsElement>(".p-main__hero details")!;
+  const search = document.querySelector<HTMLFormElement>(".p-main__hero form")!;
   const input = search.querySelector("input")!;
   const output = search.querySelector('[role="status"]')!;
   const games = vi.mocked(fetchActiveGames);
@@ -224,18 +224,20 @@ test("Поиск по нику: главная и список лобби, вс�
   await Promise.resolve();
   expect(output.textContent).toContain("не найден");
   let resolveGames!: (games: unknown[]) => void;
-  games.mockImplementationOnce(() => new Promise(resolve => { resolveGames = resolve; }));
+  const pending = new Promise<unknown[]>(resolve => { resolveGames = resolve; });
+  games.mockReturnValueOnce(pending).mockReturnValueOnce(pending);
   type("Бета");
   window.history.replaceState(null, "", "/game-search");
   document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
   // Ответ пришёл после замены контейнера, но до прохода общего наблюдателя.
   resolveGames([{ gameId: 3, players: [{ username: "Бета", quit: false }] }]);
   expect((await driveToFixpoint()).settled).toBe(true);
-  expect(document.querySelector(".p-play__lobby-table")?.previousElementSibling).toBe(search);
-  expect(output.textContent).toBe("Бета — Стол №3");
+  const mounted = document.querySelector(".p-play__lobby-table")?.previousElementSibling;
+  expect(mounted?.querySelector("input")?.value).toBe("Бета");
+  expect(mounted?.querySelector('[role="status"]')?.textContent).toBe("Бета — Стол №3");
   window.history.replaceState(null, "", "/game");
   syncLobbyPlayerSearch();
-  expect(search.isConnected).toBe(false);
+  expect(mounted?.isConnected).toBe(false);
 });
 
 test("БЫЛ ПУ: только текущая договорка, одна надпись; пересадка и смена фазы её снимают", async () => {
