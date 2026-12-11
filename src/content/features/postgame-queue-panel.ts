@@ -18,38 +18,54 @@ export function mountQueuePanel(root: HTMLElement, autoJoin: (mode: PostgameMode
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let initial = true;
-  root.style.cssText = "display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;background:rgba(30,31,38,.92);color:#e6e9f0;border-radius:10px;padding:6px 10px;font:12px/1.2 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.45)";
   const status = document.createElement("span");
-  status.textContent = "Очереди: загрузка…";
-  root.append(status);
+  status.className = "pn-queue-heading";
+  status.setAttribute("role", "status");
+  status.textContent = "Очереди";
+  const choices = document.createElement("div");
+  choices.className = "pn-queue-choices";
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Выбор очереди");
+  const options = document.createElement("div");
+  options.className = "pn-queue-options";
+  root.append(status, choices, options);
 
-  function box(title: string, change: (checked: boolean) => Partial<Settings>) {
+  function box(parent: HTMLElement, title: string, change: (checked: boolean) => Partial<Settings>) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
-    const text = document.createElement("span");
-    text.textContent = title;
-    label.append(input, " ", text);
-    root.append(label);
+    label.append(input, document.createTextNode(title));
+    parent.append(label);
     input.onchange = event => void save(event, change(input.checked));
-    return { input, text };
+    return input;
   }
-  const modes = QUEUE_ORDER.map(key => ({
-    key, ...box(QUEUE_TITLES[key], checked => ({ postgame_mode: checked ? key : "site" })),
-  }));
-  const atNine = box("Авто при 9", checked => ({ postgame_auto_at_nine: checked }));
-  atNine.input.title = "Войти в выбранную очередь, когда в ней ровно 9 игроков";
-  const repeating = box("Автообновление", checked => ({ postgame_auto_refresh: checked }));
+  const modes = QUEUE_ORDER.map(key => {
+    const input = box(choices, QUEUE_TITLES[key], checked => ({ postgame_mode: checked ? key : "site" }));
+    const badge = document.createElement("span");
+    badge.textContent = "—";
+    input.parentElement!.append(" ", badge);
+    return { key, input, badge };
+  });
+  const atNine = box(options, "Авто при 9", checked => ({ postgame_auto_at_nine: checked }));
+  atNine.parentElement!.title = "Войти в выбранную очередь, когда в ней ровно 9 игроков";
+  const repeating = box(options, "Автообновление", checked => ({ postgame_auto_refresh: checked }));
   const interval = document.createElement("select");
   interval.title = "Шаг автообновления и проверки «Авто при 9»";
   interval.setAttribute("aria-label", interval.title);
   for (const n of [1, 3, 5]) interval.add(new Option(`${n} с`, String(n)));
   interval.onchange = event => void save(event, { postgame_refresh_seconds: readQueueInterval(interval.value) });
-  root.append(interval);
+  options.append(interval);
   const refresh = document.createElement("button");
   refresh.type = "button";
   refresh.title = "Обновить состояние очередей";
-  refresh.style.cssText = "background:rgba(255,255,255,.14);color:inherit;border:0;border-radius:7px;padding:5px 10px;cursor:pointer;font:inherit;white-space:nowrap";
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(icon.namespaceURI, "path");
+  path.setAttribute("d", "M20 5v5h-5M4 19v-5h5M5.2 9a7.5 7.5 0 0 1 12.6-3L20 9M4 15l2.2 3A7.5 7.5 0 0 0 18.8 15");
+  icon.append(path);
+  const refreshText = document.createElement("span");
+  refresh.append(icon, refreshText);
   refresh.onclick = () => void load();
   root.append(refresh);
 
@@ -69,10 +85,10 @@ export function mountQueuePanel(root: HTMLElement, autoJoin: (mode: PostgameMode
       item.input.checked = item.key === mode;
       item.input.disabled = saving;
     }
-    atNine.input.checked = auto;
-    atNine.input.disabled = saving || mode === "site";
-    repeating.input.checked = autoRefresh;
-    repeating.input.disabled = interval.disabled = saving;
+    atNine.checked = auto;
+    atNine.disabled = saving || mode === "site";
+    repeating.checked = autoRefresh;
+    repeating.disabled = interval.disabled = saving;
     interval.value = String(seconds);
   }
   function stopTimer() {
@@ -84,17 +100,19 @@ export function mountQueuePanel(root: HTMLElement, autoJoin: (mode: PostgameMode
     stopTimer();
     busy = true;
     refresh.disabled = true;
-    refresh.textContent = "Обновляю…";
+    refresh.title = refreshText.textContent = "Обновляю…";
     const request = version;
     const counts = await fetchQueueState();
     busy = false;
     if (!root.isConnected) return;
-    status.textContent = counts ? "Очереди:" : "Очереди: не удалось узнать";
+    const heading = counts ? "Очереди" : "Не удалось обновить очереди";
+    if (status.textContent !== heading) status.textContent = heading;
+    status.classList.toggle("pn-queue-error", !counts);
     for (const item of modes) {
       const count = counts?.find(q => q.mode === item.key)?.players;
-      item.text.textContent = `${QUEUE_TITLES[item.key]} ${count ?? "—"}`;
+      item.badge.textContent = String(count ?? "—");
     }
-    refresh.textContent = "⟳ Обновить";
+    refresh.title = refreshText.textContent = "Обновить состояние очередей";
     refresh.disabled = false;
     if (watching && auto && !saving && !consumed && request === version && counts?.some(q => q.mode === mode && q.players === 9)) {
       consumed = autoJoin(mode);

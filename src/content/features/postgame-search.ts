@@ -104,11 +104,6 @@ function barElement(): HTMLElement {
   if (existing) return existing;
   const bar = document.createElement("div");
   bar.id = BAR_ID;
-  bar.style.cssText = `
-    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
-    z-index: 2147483600; display: flex; align-items: center; gap: 10px;
-    flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 24px);
-  `;
   (document.body || document.documentElement).appendChild(bar);
   return bar;
 }
@@ -813,16 +808,8 @@ function syncButton(show: boolean): void {
   const btn = document.createElement("button");
   btn.id = BUTTON_ID;
   btn.type = "button";
-  btn.textContent = "В поиск 🔁";
+  btn.textContent = "В поиск";
   btn.title = "Выйти из этой игры и снова встать в поиск";
-  // Поверх модалки статистики (сайт открывает её сам): fixed + свой z-index.
-  // Низ по центру: верх занят шапкой и уведомлениями сайта, а футер модалки
-  // статистики заканчивается выше нижнего края экрана.
-  btn.style.cssText = `
-    background: #2c5cff; color: #fff; border: 0;
-    border-radius: 10px; padding: 10px 18px; cursor: pointer;
-    font: 14px/1.2 system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.45);
-  `;
   btn.addEventListener("click", () => onButtonClick());
   barElement().appendChild(btn);
   log.info(
