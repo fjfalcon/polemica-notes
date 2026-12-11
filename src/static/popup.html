@@ -306,11 +306,23 @@
             <div class="row" data-kw="автовозврат перезаход"><span>Снова в поиск, если лобби развалилось<span class="hint">кто-то не подтвердил собранную игру — расширение само вернёт вас в поиск и нажмёт «Играть». Срабатывает только если вы УСПЕЛИ подтвердить. Роспуск узнаётся по сигналу сервера, а в Chrome страница поиска загружается заранее — возврат за доли секунды (сигнал заработает со следующего захода в комнату после включения)</span></span>
                 <label class="switch"><input type="checkbox" id="requeue_after_lobby_fail_enabled"><span class="slider"></span></label>
             </div>
-            <div class="row" data-kw="автовозврат снова играть"><span>Кнопка «В поиск» после игры<span class="hint">после конца игры (и у зрителя/умершего) — одна кнопка: выйти из завершённой игры и снова нажать «Играть», без модалок сайта. Работает только по вашему клику</span></span>
+            <div class="row" data-kw="автовозврат снова играть"><span>Кнопка «В поиск» после игры<span class="hint">после конца игры, выбытия или в режиме зрителя — выйти и снова нажать «Играть»</span></span>
                 <label class="switch"><input type="checkbox" id="postgame_requeue_enabled" checked><span class="slider"></span></label>
             </div>
             <div class="row child"><span>Пропускать «Покинуть лобби»<span class="hint">подтверждать модалку выхода из игры автоматически. Выключите — расширение остановится на модалке и продолжит после вашего подтверждения</span></span>
                 <label class="switch"><input type="checkbox" id="postgame_skip_confirm_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="row child"><label for="postgame_mode">Режим для «В поиск»<span class="hint">можно выбрать и галочкой рядом со счётчиком в комнате</span></label>
+                <select id="postgame_mode"><option value="site">Как на сайте</option><option value="standard">Обычный</option><option value="polite">Рейтинг</option><option value="prime">Prime</option></select>
+            </div>
+            <div class="row child"><span>Авто при 9 игроках<span class="hint">проверять выбранную очередь с указанным ниже шагом; если в ней ровно 9, запустить «В поиск»</span></span>
+                <label class="switch"><input type="checkbox" id="postgame_auto_at_nine"><span class="slider"></span></label>
+            </div>
+            <div class="row child"><span>Автообновление счётчиков<span class="hint">обновлять цифры и без авторегистрации, пока видна панель</span></span>
+                <label class="switch"><input type="checkbox" id="postgame_auto_refresh"><span class="slider"></span></label>
+            </div>
+            <div class="row child"><label for="postgame_refresh_seconds">Шаг проверки очередей</label>
+                <select id="postgame_refresh_seconds"><option value="1">1 секунда</option><option value="3">3 секунды</option><option value="5">5 секунд</option></select>
             </div>
             <div class="sub">Поиск игрока</div>
             <div class="row"><span>Поиск по нику за столами<span class="hint">рядом с «Найти игру»: по нику сайта или своему нику из заметки, включая выбывших игроков на всех страницах</span></span>

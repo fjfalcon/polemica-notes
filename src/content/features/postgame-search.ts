@@ -63,7 +63,10 @@ import { SITE, TEXT, hasPhaseMarker, matchFinishedVisible } from "@core/selector
 import { gameRouteKey, isGameRoomPath, isSearchPath } from "@shared/routes";
 import { isRunningStageText } from "./queue-requeue";
 import { log } from "@core/log";
-import { fetchQueueState, formatQueues } from "@core/queue-state";
+import { fetchQueueState, QUEUE_TITLES } from "@core/queue-state";
+import { readPostgameMode, type PostgameMode } from "@shared/postgame-mode";
+import { mountQueuePanel } from "./postgame-queue-panel";
+import { nextModeChoice } from "./postgame-mode-choice";
 import { onMessage, sendRuntime } from "@core/messaging";
 import { showToast } from "@core/toast";
 import { refreshMark, validateMark } from "./requeue-pending";
@@ -104,17 +107,13 @@ function barElement(): HTMLElement {
   bar.style.cssText = `
     position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
     z-index: 2147483600; display: flex; align-items: center; gap: 10px;
-    flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px);
+    flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 24px);
   `;
   (document.body || document.documentElement).appendChild(bar);
   return bar;
 }
-/**
- * Подпись кнопки обновления — одной константой на оба места (покой и возврат
- * из загрузки). Пока их было две, подпись можно было испортить в одном месте
- * и не заметить: мутационная проверка это и вскрыла.
- */
-const REFRESH_IDLE = "⟳ Обновить";
+let queuePanel: ReturnType<typeof mountQueuePanel> | null = null;
+let panelRoom = "";
 
 /**
  * Дедлайн эпизода на странице поиска. Внутри должны уместиться: рендер
@@ -239,6 +238,10 @@ let armedAt = 0;
 let quitAttempts = 0;
 let confirmAttempts = 0;
 let playAttempts = 0;
+let episodeMode: PostgameMode = "site";
+let episodeAuto = false;
+let modeAttempts = 0;
+let nineProbe: { at: number; ready: boolean } | null = null;
 let lastClickAt = 0;
 /** Какой шаг кликали последним — пауза зависит от того, тот же он или новый. */
 let lastClickStage = "";
@@ -291,6 +294,10 @@ function startLiveProbe(): void {
     // timeout or newer episode invalidates the identity, including late false
     // answers that would otherwise bypass the new episode's live-match guard.
     if (!armed || !settings || settings.postgame_requeue_enabled === false || liveProbe !== pending) return;
+    if (episodeAuto && res?.live !== false && res?.live !== true) {
+      giveUp("не удалось проверить, идёт ли матч в другой вкладке");
+      return;
+    }
     // undefined = канал отказал (нет фона/осиротели) — честное «не знаю»,
     // трактуемое как «не живой» (fail-open, см. комментарий выше).
     liveProbe = { status: "done", live: res?.live === true, at: Date.now() };
@@ -313,6 +320,10 @@ function liveMatchGate(now: number): "pass" | "wait" | "live" {
       return "wait";
     }
     if (liveProbe.status === "pending") {
+      if (episodeAuto) {
+        giveUp("другие вкладки не ответили на проверку");
+        return "wait";
+      }
       // Таймаут канала: честное «не знаю» = fail-open, идём дальше.
       liveProbe = { status: "done", live: false, at: now };
     } else {
@@ -339,6 +350,10 @@ function norm(text: string | null | undefined): string {
 }
 
 function resetEpisode(): void {
+  episodeMode = "site";
+  episodeAuto = false;
+  modeAttempts = 0;
+  nineProbe = null;
   armed = false;
   armedAt = 0;
   quitAttempts = 0;
@@ -368,7 +383,7 @@ function resetEpisode(): void {
 function writePostgameMark(reloaded: boolean, issuedAt: number): void {
   const now = Date.now();
   const base = refreshMark({ issuedAt, refreshedAt: issuedAt }, now);
-  sessionStorage.setItem(POSTGAME_PENDING_KEY, JSON.stringify({ ...base, reloaded }));
+  sessionStorage.setItem(POSTGAME_PENDING_KEY, JSON.stringify({ ...base, reloaded, mode: episodeMode, auto: episodeAuto }));
 }
 
 // ── finished-match fast path (transport owns the authenticated page client) ──
@@ -636,7 +651,7 @@ export function notePostgameWarmExpired(): void {
 }
 
 function syncPostgameDirectRoom(): void {
-  const identity = document.hidden ? null : finishedGameIdentity();
+  const identity = document.hidden || readPostgameMode(settings?.postgame_mode) !== "site" ? null : finishedGameIdentity();
   const value = postgameDirectRun;
   if (value) {
     if (!directRoomMayAct(value)) {
@@ -712,10 +727,13 @@ function canLeaveRoom(): boolean {
     (matchFinishedVisible() || isViewerMode() || isEliminated());
 }
 
-function onButtonClick(): void {
-  if (postgameDirectRun) return;
+function onButtonClick(automatic = false): void {
+  if (postgameDirectRun || queuePanel?.isSaving()) return;
   // The observer is throttled: validate the current room at action time.
   if (!canLeaveRoom()) { syncButton(false); return; }
+  queuePanel?.stop();
+  episodeMode = readPostgameMode(settings?.postgame_mode);
+  episodeAuto = automatic;
   const signalAt = Date.now();
   const identity = finishedGameIdentity();
   // A previous automatic quit for this game may still be in flight.
@@ -734,7 +752,9 @@ function onButtonClick(): void {
       log.warn(SCOPE, "мост «В поиск» не сохранён: хранилище страницы недоступно");
     }
   }
-  if (saved && startPostgameDirect(signalAt)) {
+  // Подготовленный сокет использует настройки сайта. Явный выбор режима
+  // применяем через штатные галочки перед «Играть», без подмены на другой стол.
+  if (saved && episodeMode === "site" && startPostgameDirect(signalAt)) {
     syncButton(true);
     showToast("Выхожу из завершённой игры и встаю в поиск… 🔁", { key: "postgame-direct-start" });
     log.info(SCOPE, "кнопка «В поиск» нажата — запускаем подготовленный поиск в этой вкладке");
@@ -744,74 +764,31 @@ function onButtonClick(): void {
   location.assign("/game-search");
 }
 
-/**
- * Сколько людей в очередях — рядом с кнопкой, чтобы решать «идти или нет»,
- * не уходя со страницы (просьба владельца 09.08.2026).
- *
- * Запрос один: при показе кнопки. Дальше — только по кнопке «обновить».
- * Опрос по таймеру здесь был бы платой ни за что: цифра нужна в момент
- * решения, а вкладок с игрой у человека может быть несколько.
- */
 function syncQueuePanel(show: boolean): void {
   const existing = document.getElementById(QUEUES_ID);
-  if (!show) {
+  const room = gameRouteKey(location);
+  if (!show || !existing || panelRoom !== room) {
+    queuePanel?.remove();
+    queuePanel = null;
     existing?.remove();
-    // Пустая полоса на экране не нужна: она невидима, но перехватывала бы
-    // клики по своей области (fixed-контейнер поверх игры).
-    const bar = document.getElementById(BAR_ID);
-    if (bar && bar.childElementCount === 0) bar.remove();
-    return;
   }
-  if (existing) return;
-
-  const panel = document.createElement("div");
-  panel.id = QUEUES_ID;
-  panel.style.cssText = `
-    display: flex; align-items: center; gap: 8px;
-    background: rgba(30,31,38,.92); color: #e6e9f0; border-radius: 10px;
-    padding: 6px 10px; font: 12px/1.2 system-ui, sans-serif;
-    box-shadow: 0 8px 30px rgba(0,0,0,.45);
-  `;
-
-  const text = document.createElement("span");
-  text.textContent = "Очереди: загрузка…";
-
-  const refresh = document.createElement("button");
-  refresh.type = "button";
-  // Со СЛОВОМ, а не одним значком: глиф «⟳» рисуется системным шрифтом и на
-  // части машин выходит тонким или подменяется квадратиком, а это
-  // единственная кнопка панели — промахнуться по ней нельзя.
-  refresh.textContent = REFRESH_IDLE;
-  refresh.title = "Обновить состояние очередей";
-  refresh.style.cssText = `
-    background: rgba(255,255,255,.14); color: inherit; border: 0;
-    border-radius: 7px; padding: 5px 10px; cursor: pointer;
-    font: 12px/1.2 system-ui, sans-serif; white-space: nowrap;
-  `;
-
-  const load = async (): Promise<void> => {
-    if (refresh.disabled) return;
-    // Отклик на нажатие обязателен: цифры при повторной загрузке остаются
-    // прежними, и без этого человек не понимает, сработал ли клик.
-    refresh.disabled = true;
-    refresh.textContent = "Обновляю…";
-    refresh.style.opacity = "0.6";
-    refresh.style.cursor = "default";
-    const counts = await fetchQueueState();
-    // Панель могли снять, пока шёл запрос: писать в отсоединённый узел
-    // незачем, а следующий показ загрузит заново.
-    if (!panel.isConnected) return;
-    text.textContent = counts ? `Очереди: ${formatQueues(counts)}` : "Очереди: не удалось узнать";
-    refresh.textContent = REFRESH_IDLE;
-    refresh.style.opacity = "1";
-    refresh.style.cursor = "pointer";
-    refresh.disabled = false;
-  };
-  refresh.addEventListener("click", () => void load());
-
-  panel.append(text, refresh);
-  barElement().appendChild(panel);
-  void load();
+  if (!show || !settings) return;
+  if (!queuePanel) {
+    panelRoom = room;
+    const root = document.createElement("div");
+    root.id = QUEUES_ID;
+    barElement().prepend(root);
+    queuePanel = mountQueuePanel(root, mode => {
+      if (pageHiding || document.hidden || !canLeaveRoom() || gameRouteKey(location) !== room ||
+          settings?.postgame_auto_at_nine !== true || mode !== settings.postgame_mode || postgameDirectRun ||
+          Date.now() - lastTrustedInputAt < USER_BACKOFF_MS) return false;
+      onButtonClick(true);
+      return true;
+    }, patch => {
+      if (settings) { settings = { ...settings, ...patch }; tick(); }
+    });
+  }
+  queuePanel.update(settings, !pageHiding && !document.hidden);
 }
 
 /** Нарисовать/убрать кнопку (идемпотентно — инвариант §4 п.1). */
@@ -846,7 +823,7 @@ function syncButton(show: boolean): void {
     border-radius: 10px; padding: 10px 18px; cursor: pointer;
     font: 14px/1.2 system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.45);
   `;
-  btn.addEventListener("click", onButtonClick);
+  btn.addEventListener("click", () => onButtonClick());
   barElement().appendChild(btn);
   log.info(
     SCOPE,
@@ -883,6 +860,8 @@ function consumePending(): void {
   try {
     const data = JSON.parse(raw as string) as Record<string, unknown>;
     if (data.direct === true) direct = data;
+    episodeMode = readPostgameMode(data.mode);
+    episodeAuto = data.auto === true;
   } catch { /* legacy timestamp marks remain supported */ }
   if (direct) {
     const signalAt = direct.signalAt;
@@ -1005,6 +984,11 @@ function clickStage(
 
 function searchTick(): void {
   if (!armed) return;
+  if ((episodeMode !== "site" && episodeMode !== readPostgameMode(settings?.postgame_mode)) ||
+      (episodeAuto && (settings?.postgame_auto_at_nine !== true || episodeMode === "site"))) {
+    giveUp("настройки очереди изменились — продолжите вручную");
+    return;
+  }
 
   // Успех: секундомер очереди — единственное надёжное «игрок в поиске».
   if (document.querySelector(SITE.searchInProgress)) {
@@ -1246,16 +1230,57 @@ function searchTick(): void {
       return;
     }
   }
+  if (episodeMode !== "site") {
+    const choice = nextModeChoice(episodeMode);
+    if (choice === "unavailable") {
+      giveUp(`режим «${QUEUE_TITLES[episodeMode]}» недоступен — другую очередь не выбираем`);
+      return;
+    }
+    if (choice !== "ready") {
+      if (modeAttempts >= 6) { giveUp("сайт не применил выбранный режим"); return; }
+      if (now - lastClickAt >= NEXT_STAGE_MIN_MS) {
+        modeAttempts++;
+        lastClickAt = now;
+        safeClick(choice);
+      }
+      scheduleDecision(NEXT_STAGE_MIN_MS);
+      return;
+    }
+    if (!["играть", "play"].includes(norm(play.textContent))) { giveUp("подпись кнопки «Играть» изменилась"); return; }
+  }
   if (play.disabled || play.hasAttribute("disabled")) {
     // Не выбраны очереди — решение за игроком, не за нами.
     giveUp("кнопка «Играть» недоступна — не выбраны очереди");
     return;
   }
+  if (episodeAuto) {
+    // Между выходом из комнаты и «Играть» могло пройти несколько секунд
+    // или минут (ручное подтверждение). Разрешение только на один клик.
+    if (!nineProbe || (nineProbe.ready && now - nineProbe.at > 1000)) {
+      const probe = { at: now, ready: false };
+      nineProbe = probe;
+      void fetchQueueState().then(counts => {
+        if (nineProbe !== probe) return;
+        if (!counts?.some(q => q.mode === episodeMode && q.players === 9)) {
+          giveUp("в выбранной очереди уже не девять игроков или счётчик недоступен");
+          return;
+        }
+        probe.at = Date.now();
+        probe.ready = true;
+        scheduleDecision(MIN_DECISION_DELAY_MS);
+      });
+    }
+    if (!nineProbe.ready) return;
+    if (liveMatchGate(now) !== "pass") {
+      if (liveProbe.status === "done" && liveProbe.live) giveUp("идёт матч в другой вкладке");
+      return;
+    }
+  }
   if (playAttempts === 0) {
     // Формулировка без аванса: подтверждение старта — секундомер сайта.
     showToast("Снова встаю в поиск… 🔁", { key: `postgame-acting-${Date.now()}` });
   }
-  clickStage(play, null, playAttempts, () => playAttempts++, "Играть");
+  clickStage(play, null, playAttempts, () => { playAttempts++; nineProbe = null; }, "Играть");
 }
 
 /**
@@ -1329,7 +1354,7 @@ function roomHoldsLiveMatch(): boolean {
 }
 
 function tick(): void {
-  if (!settings || settings.postgame_requeue_enabled === false) return;
+  if (!settings || pageHiding || settings.postgame_requeue_enabled === false) return;
   syncRoute();
   if (isGameRoomPath(location.pathname)) {
     syncPostgameDirectRoom();
@@ -1369,6 +1394,7 @@ export const postgameSearchFeature: Feature = {
     document.addEventListener("keydown", trustedListener, true);
     visibilityListener = () => {
       if (document.hidden) {
+        if (settings) queuePanel?.update(settings, false);
         // Cancel synchronously, before a PAGE retry can run in the background.
         if (postgameDirectRun) cancelPostgameDirect(true);
         else if (postgameDirectResume) {
@@ -1387,6 +1413,7 @@ export const postgameSearchFeature: Feature = {
     document.addEventListener("visibilitychange", visibilityListener);
     pagehideListener = () => {
       pageHiding = true;
+      syncQueuePanel(false);
       cancelDecision();
       cancelPostgameDirect(false);
       resetEpisode();
@@ -1407,6 +1434,7 @@ export const postgameSearchFeature: Feature = {
 
   update(ctx: FeatureContext) {
     settings = ctx.settings;
+    if (isGameRoomPath(location.pathname) && !pageHiding) syncQueuePanel(canLeaveRoom());
     if (settings.postgame_requeue_enabled === false || settings.postgame_skip_confirm_enabled === false) {
       cancelPostgameDirect(true);
     }
@@ -1443,7 +1471,7 @@ export const postgameSearchFeature: Feature = {
     lastPathname = "";
     clickStorageWarned = false;
     document.getElementById(BUTTON_ID)?.remove();
-    document.getElementById(QUEUES_ID)?.remove();
+    syncQueuePanel(false);
     document.getElementById(BAR_ID)?.remove();
     settings = null;
   },

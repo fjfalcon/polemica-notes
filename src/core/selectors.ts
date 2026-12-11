@@ -370,6 +370,10 @@ export const SITE = {
    */
   profileAccept: ".p-play__profile-accept",
   profileSearchButton: ".p-play__profile-button",
+  searchModeItems: ".p-play__profile-modes .p-play__profile-modes-item",
+  searchModeName: ".p-play__profile-modes-name",
+  searchModeCheck: "input.p-play__profile-modes-input",
+  searchModeUnavailable: ".p-play__profile-modes-checkbox__disabled",
   profileSearchClose: ".p-play__profile-game-search-close",
   // ── «В поиск» после конца игры / смерти игрока (postgame-search) ──
   /**

@@ -9,12 +9,12 @@
  * анонимный, без ключей и без сессии, и содержит только числа по очередям —
  * ничего личного оттуда не приходит.
  *
- * ЗАПРОС ТОЛЬКО ПО ДЕЛУ: один раз при показе кнопки и потом по нажатию
- * «обновить». Никаких опросов по таймеру — цифра нужна человеку в момент
- * решения, а не каждую секунду; фоновый опрос со всех вкладок был бы платой
- * ни за что (вопрос из чата 09.08.2026 — «там что, get-запросы по кд идут?»).
+ * По умолчанию запрос только при показе панели и по «Обновить». Периодическое
+ * чтение — по явной настройке в видимой вкладке; при авторегистрации
+ * показание проверяется ещё раз перед нажатием «Играть».
  */
 import { log } from "./log";
+import { POSTGAME_MODES } from "@shared/postgame-mode";
 
 const SCOPE = "queue-state";
 
@@ -34,7 +34,7 @@ export const QUEUE_TITLES: Record<string, string> = {
 };
 
 /** Порядок показа — как на странице поиска. */
-export const QUEUE_ORDER = ["standard", "polite", "prime"] as const;
+export const QUEUE_ORDER = POSTGAME_MODES;
 
 export interface QueueCount {
   mode: string;
@@ -68,7 +68,7 @@ export function parseQueueState(payload: unknown): QueueCount[] | null {
 /** Забрать состояние очередей. null — не удалось (это НЕ «очереди пусты»). */
 export async function fetchQueueState(): Promise<QueueCount[] | null> {
   try {
-    const res = await fetch(SEARCH_API, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const res = await fetch(SEARCH_API, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (!res.ok) {
       log.warn(SCOPE, `очереди: ответ ${res.status}`);
       return null;

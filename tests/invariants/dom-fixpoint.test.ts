@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { firstNightMatch } from "../helpers/first-night-match";
 import { sendRuntime } from "@core/messaging";
 import { browser } from "@core/env";
+import { postgameSearchFeature } from "@content/features/postgame-search";
 
 vi.mock("@core/env", () => ({
   browser: {
@@ -174,6 +175,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  postgameSearchFeature.disable();
   profileCrossoverFeature.disable();
   profileMmrChartFeature.disable();
   profileGameBadgesFeature.disable();
@@ -194,6 +196,21 @@ afterEach(() => {
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("Полоса очередей зрителя: выбор режима и шага не перерисовывает себя", async () => {
+  window.history.replaceState(null, "", "/game?role=viewer");
+  const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ queues: { polite: { players: 8 } } }) }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    postgameSearchFeature.enable({ settings: { postgame_requeue_enabled: true, postgame_mode: "polite",
+      postgame_auto_at_nine: true, postgame_refresh_seconds: 1 } } as FeatureContext);
+    expect((await driveToFixpoint()).settled).toBe(true);
+    const root = document.getElementById("pn-postgame-queues")!;
+    expect(root.querySelector("select")?.value).toBe("1");
+    expect(root.querySelectorAll("input:checked")).toHaveLength(2);
+    expect(fetcher).toHaveBeenCalledTimes(1); // В фоне нет периодического опроса.
+  } finally { vi.unstubAllGlobals(); }
 });
 
 test("Поиск по нику: весь состав, включая выбывших; два соседних поля в строке лобби", async () => {

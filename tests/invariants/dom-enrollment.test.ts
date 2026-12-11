@@ -85,8 +85,6 @@ const EXEMPT: Record<string, { count: number; reason: string }> = {
     { count: 1, reason: "страховочный проход целиком на маркер-гейтах (data-pn-*); кандидат №1 на сценарий при следующем касании файла" },
   "src/content/features/player-volume-memory.ts":
     { count: 1, reason: "подписчик читает ники плиток и шлёт команду page-скрипту (дроссель 500 мс, подпись стола); единственный свой узел — тег page-скрипта, один раз под флагом probe" },
-  "src/content/features/postgame-search.ts":
-    { count: 1, reason: "tick() машины кликает по кнопкам сайта и может показать тост (общий core-тост, не пер-батч); собственных узлов в страницу не пишет" },
   "src/content/features/queue-guard.ts":
     { count: 1, reason: "подписчик читает состояние очереди и шлёт сообщения фону, DOM не пишет" },
   "src/content/features/queue-peek.ts":
@@ -148,6 +146,7 @@ describe("зачисление DOM-подписчиков (§4, механика
       "src/content/features/match-stats.ts": 1,
       "src/content/features/mic-sync.ts": 1,
       "src/content/features/player-action-keys.ts": 1,
+      "src/content/features/postgame-search.ts": 1,
       "src/content/features/profile-crossover.ts": 1,
       "src/content/features/profile-game-badges.ts": 1,
       "src/content/features/profile-mmr-chart.ts": 1,
@@ -184,6 +183,7 @@ describe("зачисление DOM-подписчиков (§4, механика
       "src/content/features/match-stats.ts",
       "src/content/features/mic-sync.ts",
       "src/content/features/player-action-keys.ts",
+      "src/content/features/postgame-search.ts",
       "src/content/features/profile-crossover.ts",
       "src/content/features/profile-game-badges.ts",
       "src/content/features/profile-mmr-chart.ts",

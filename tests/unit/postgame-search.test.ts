@@ -25,6 +25,7 @@ vi.mock("@core/log", () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@core/toast", () => ({ showToast: vi.fn(), clearToasts: vi.fn() }));
+vi.mock("@core/settings", () => ({ setSettings: vi.fn(async () => {}) }));
 
 /** Захват ответчика пробы + управляемый сторож живого матча. */
 let messageHandler: ((msg: unknown) => unknown) | null = null;
@@ -54,6 +55,7 @@ import {
   type DirectPostgamePort,
 } from "@content/features/postgame-search";
 import { log } from "@core/log";
+import { setSettings } from "@core/settings";
 import { showToast } from "@core/toast";
 import { safeClick } from "@core/dom";
 import { sendRuntime } from "@core/messaging";
@@ -977,6 +979,118 @@ describe("панель очередей у кнопки", () => {
       json: async () => ({ queues: { standard: { players: standard } } }),
     }));
   }
+
+  test.each([1, 3, 5] as const)("только автообновление раз в %i с: даже 9 не дают регистрации", async seconds => {
+    const fetcher = serveQueues(9);
+    vi.stubGlobal("fetch", fetcher);
+    endedScreen();
+    postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_refresh: true,
+      postgame_refresh_seconds: seconds, postgame_mode: "standard" } });
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(sessionStorage.getItem(POSTGAME_PENDING_KEY)).toBeNull();
+    postgameSearchFeature.disable();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test("ждёт девятого именно в отмеченной очереди, один переход", async () => {
+    let standard = 8;
+    const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({
+      queues: { standard: { players: standard }, prime: { players: 9 } },
+    }) }));
+    vi.stubGlobal("fetch", fetcher);
+    endedScreen();
+    postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_at_nine: true,
+      postgame_refresh_seconds: 1, postgame_mode: "standard" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sessionStorage.getItem(POSTGAME_PENDING_KEY)).toBeNull();
+    standard = 9;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(JSON.parse(sessionStorage.getItem(POSTGAME_PENDING_KEY)!)).toMatchObject({ auto: true, mode: "standard" });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  test("ручной запуск не останавливает отдельное автообновление видимой панели", async () => {
+    const fetcher = serveQueues(4);
+    vi.stubGlobal("fetch", fetcher);
+    endedScreen();
+    postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_refresh: true } });
+    await vi.advanceTimersByTimeAsync(1);
+    document.getElementById(BUTTON_ID)!.click();
+    // В jsdom переход не происходит: наблюдаем ту же панель, как при отмене.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test("авторегистрация не выходит из игры при неизвестном состоянии соседних вкладок", async () => {
+    vi.mocked(sendRuntime).mockResolvedValueOnce(undefined);
+    history.replaceState(null, "", "/game-search");
+    plantMark(0, { auto: true, mode: "prime" });
+    decideBlock();
+    postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_at_nine: true, postgame_mode: "prime" } });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(clicked()).toHaveLength(0);
+    expect(warnHas("не удалось проверить")).toBe(true);
+  });
+
+  test("выбирает Prime перед снятием другой галочки и нажимает «Играть» только после проверки", async () => {
+    history.replaceState(null, "", "/game-search");
+    plantMark(0, { mode: "prime" });
+    playButton();
+    const modes = document.createElement("div");
+    modes.className = "p-play__profile-modes";
+    modes.innerHTML = ["Обычный", "Prime"].map((title, i) =>
+      `<label class="p-play__profile-modes-item"><input type="checkbox" ${i ? "" : "checked"} class="p-play__profile-modes-input"><span class="p-play__profile-modes-name">${title}</span></label>`,
+    ).join("");
+    document.body.append(modes);
+    const [regular, prime] = modes.querySelectorAll("label");
+    postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_mode: "prime" } });
+    await vi.advanceTimersByTimeAsync(8100);
+    expect(clicked()).toEqual([prime]);
+    prime.querySelector("input")!.checked = true;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(clicked()).toEqual([prime, regular]);
+    regular.querySelector("input")!.checked = false;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(clicked()[2]).toBe(document.querySelector(".p-play__profile-button"));
+  });
+
+  test("быстрая смена режима: старый выбор не уходит до записи storage", async () => {
+    let finish!: () => void;
+    vi.mocked(setSettings).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    endedScreen();
+    postgameSearchFeature.enable(ctx);
+    const input = document.getElementById(QUEUES_ID)!.querySelectorAll("input")[2];
+    input.checked = true;
+    input.onchange!.call(input, { isTrusted: true } as Event);
+    const go = document.getElementById(BUTTON_ID)!;
+    go.click();
+    expect(sessionStorage.getItem(POSTGAME_PENDING_KEY)).toBeNull();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    go.click();
+    expect(JSON.parse(sessionStorage.getItem(POSTGAME_PENDING_KEY)!)).toMatchObject({ mode: "prime", auto: false });
+  });
+
+  test.each([[9, true], [8, false], [10, false]] as const)(
+    "перед «Играть» заново проверяет девятого: %i", async (players, joins) => {
+      vi.stubGlobal("fetch", serveQueues(players));
+      history.replaceState(null, "", "/game-search");
+      plantMark(0, { auto: true, mode: "standard" });
+      playButton();
+      const modes = document.createElement("div");
+      modes.className = "p-play__profile-modes";
+      modes.innerHTML = '<label class="p-play__profile-modes-item"><input type="checkbox" checked class="p-play__profile-modes-input"><span class="p-play__profile-modes-name">Обычный</span></label>';
+      document.body.append(modes);
+      postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_at_nine: true, postgame_mode: "standard" } });
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(clicked().includes(document.querySelector(".p-play__profile-button")!)).toBe(joins);
+    },
+  );
 
   test("появляется и исчезает вместе с кнопкой", async () => {
     vi.stubGlobal("fetch", serveQueues(3));

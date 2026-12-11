@@ -181,6 +181,10 @@ export const DEFAULT_SETTINGS: Settings = {
   // Пропуск модалки включён по умолчанию: ради пропуска этих окон кнопка и
   // делалась. Кому нужен чекпойнт сайта — выключает и подтверждает сам.
   postgame_skip_confirm_enabled: true,
+  postgame_mode: "site",
+  postgame_auto_at_nine: false,
+  postgame_auto_refresh: false,
+  postgame_refresh_seconds: 3,
   // ВЫКЛЮЧЕНО по умолчанию и включаться само не должно: в кадрах комнаты
   // едут роли, ночные ходы и чат. Инструмент для разбора конкретной жалобы,
   // а не фоновый сбор (просьба владельца 09.08.2026).

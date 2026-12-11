@@ -1060,11 +1060,10 @@ describe("§4.7 lifecycle heuristic", () => {
         "клик тумблера «⋯» живёт на своём узле и умирает с ним: ряд сносится через OWN_BUTTON_SELECTOR",
     },
     "src/content/features/postgame-search.ts": {
-      listeners: 2,
+      listeners: 1,
       timers: 0,
       reason:
-        "click handler is owned by the removable «В поиск» button node; " +
-        "+1 (9.16.0) — «обновить» у панели очередей живёт на её же узле и снимается вместе с ним",
+        "click handler is owned by the removable «В поиск» button node",
     },
     "src/content/features/queue-peek.ts": {
       listeners: 4,

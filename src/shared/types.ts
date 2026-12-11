@@ -225,6 +225,10 @@ export interface Settings {
    *  false — машина останавливается на модалке и ждёт клика игрока,
    *  после подтверждения продолжает сама (нажмёт «Играть»). */
   postgame_skip_confirm_enabled: boolean;
+  postgame_mode: import("./postgame-mode").PostgameMode;
+  postgame_auto_at_nine: boolean;
+  postgame_auto_refresh: boolean;
+  postgame_refresh_seconds: 1 | 3 | 5;
   /** Какие очереди разрешено использовать для разведки. */
   queue_peek_standard: boolean;
   queue_peek_polite: boolean;

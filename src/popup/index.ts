@@ -10,6 +10,7 @@
  *  • chrome.* → browser.*, console.* → log.*.
  */
 import { browser, isStoreInstall } from "@core/env";
+import { readPostgameMode, readQueueInterval } from "@shared/postgame-mode";
 import { STORE_UPDATE_READY_KEY, readyFrom, versionNewer } from "@shared/store-update";
 import { isGameRoomPath } from "@shared/routes";
 import { LEGACY_MIC_DEFAULT } from "@shared/mic-input";
@@ -1699,6 +1700,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const el = $<HTMLInputElement>(key);
       if (!el) continue;
       if (el.type === "checkbox") el.checked = value === true;
+      else if (key === "postgame_refresh_seconds") el.value = String(readQueueInterval(value));
       // obs_host из чужого патча (грязный sync второго устройства) не должен
       // даже РИСОВАТЬСЯ с кредами (adversarial 27.08, №6).
       else if (typeof value === "string") {
@@ -1828,6 +1830,12 @@ document.addEventListener("DOMContentLoaded", () => {
     set("requeue_after_lobby_fail_enabled", items.requeue_after_lobby_fail_enabled);
     set("postgame_requeue_enabled", items.postgame_requeue_enabled);
     set("postgame_skip_confirm_enabled", items.postgame_skip_confirm_enabled);
+    set("postgame_auto_at_nine", items.postgame_auto_at_nine);
+    const postgameMode = $<HTMLSelectElement>("postgame_mode");
+    if (postgameMode) postgameMode.value = readPostgameMode(items.postgame_mode);
+    set("postgame_auto_refresh", items.postgame_auto_refresh);
+    const queueInterval = $<HTMLSelectElement>("postgame_refresh_seconds");
+    if (queueInterval) queueInterval.value = String(readQueueInterval(items.postgame_refresh_seconds));
     set("queue_peek_enabled", items.queue_peek_enabled);
     set("queue_peek_auto", items.queue_peek_auto);
     set("queue_peek_standard", items.queue_peek_standard);
@@ -2085,6 +2093,10 @@ document.addEventListener("DOMContentLoaded", () => {
       requeue_after_lobby_fail_enabled: cb("requeue_after_lobby_fail_enabled", false),
       postgame_requeue_enabled: cb("postgame_requeue_enabled", true),
       postgame_skip_confirm_enabled: cb("postgame_skip_confirm_enabled", true),
+      postgame_mode: readPostgameMode(val("postgame_mode")),
+      postgame_auto_at_nine: cb("postgame_auto_at_nine"),
+      postgame_auto_refresh: cb("postgame_auto_refresh"),
+      postgame_refresh_seconds: readQueueInterval(val("postgame_refresh_seconds")),
       queue_peek_enabled: cb("queue_peek_enabled", false),
       queue_peek_auto: cb("queue_peek_auto", false),
       queue_peek_standard: cb("queue_peek_standard", true),
@@ -2255,6 +2267,10 @@ document.addEventListener("DOMContentLoaded", () => {
     "requeue_after_lobby_fail_enabled",
     "postgame_requeue_enabled",
     "postgame_skip_confirm_enabled",
+    "postgame_mode",
+    "postgame_auto_at_nine",
+    "postgame_auto_refresh",
+    "postgame_refresh_seconds",
     "queue_peek_enabled",
     "queue_peek_auto",
     "queue_peek_standard",
