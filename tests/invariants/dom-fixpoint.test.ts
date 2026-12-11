@@ -22,6 +22,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { firstNightMatch } from "../helpers/first-night-match";
 import { sendRuntime } from "@core/messaging";
+import { browser } from "@core/env";
 
 vi.mock("@core/env", () => ({
   browser: {
@@ -200,7 +201,11 @@ test("Поиск по нику: весь состав, включая выбыв
   document.body.innerHTML = '<div class="p-main__hero"></div>';
   lobbyPlayerSearchFeature.enable({ settings: { lobby_player_history_enabled: true } } as FeatureContext);
   expect((await driveToFixpoint()).settled).toBe(true);
-  const search = document.querySelector<HTMLFormElement>(".p-main__hero form")!;
+  expect(document.querySelector(".pn-lobby-player-search")).toBeNull();
+  window.history.replaceState(null, "", "/game-search");
+  document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
+  expect((await driveToFixpoint()).settled).toBe(true);
+  const search = document.querySelector<HTMLFormElement>(".pn-lobby-player-search")!;
   const input = search.querySelector("input")!;
   const output = search.querySelector('[role="status"]')!;
   const games = vi.mocked(fetchActiveGames);
@@ -213,23 +218,22 @@ test("Поиск по нику: весь состав, включая выбыв
     { gameId: 2, gameIsStarted: true, players: [{ username: "Альфа", quit: false }, { username: "Альфа 3", quit: true }] },
   ]);
   type(" аЛьФА ");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   expect([...output.querySelectorAll("li")].map(el => el.textContent)).toEqual([
     "Альфа — Стол №2 · идёт игра", "Альфа 2 — Стол №1 · Друзья · набор",
     "Альфа 3 — Стол №2 · идёт игра · выбыл",
   ]);
   games.mockRejectedValueOnce(new Error("offline"));
   type("Аль");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   expect(output.textContent).toContain("Не удалось");
   type("Нет такого");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   expect(output.textContent).toContain("не найден");
   let resolveGames!: (games: unknown[]) => void;
   const pending = new Promise<unknown[]>(resolve => { resolveGames = resolve; });
   games.mockReturnValueOnce(pending).mockReturnValueOnce(pending);
   type("Бета");
-  window.history.replaceState(null, "", "/game-search");
   document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
   // Ответ пришёл после замены контейнера, но до прохода общего наблюдателя.
   resolveGames([{ gameId: 3, players: [{ username: "Бета", quit: false }] }]);
@@ -252,11 +256,67 @@ test("Поиск по нику: весь состав, включая выбыв
   expect(document.activeElement).toBe(pair[1]);
   expect([pair[1].selectionStart, pair[1].selectionEnd]).toEqual([1, 3]);
   pair[1].form!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.advanceTimersByTimeAsync(0);
   expect(sendRuntime).toHaveBeenCalledWith({ type: "lobby_player_history", action: "remember", nick: "Бета" });
   window.history.replaceState(null, "", "/game");
   syncLobbyPlayerSearch();
   expect(bar.contains(pair[0])).toBe(true);
   expect(pair[1].isConnected).toBe(false);
+});
+
+test("Лобби: часть своего ника находит выбывшего по id, тёзка и скрытый для эфира ник не проходят", async () => {
+  const store = vi.mocked(browser.storage.local.get);
+  store.mockImplementation(async () => ({
+    pn_notes_migrated_v1: true,
+    playerNotes: { "u:11": { nick: "Прежний", alias: "Мой Друг", text: "", aliasCondemned: true } },
+    pn_lobby_player_history: ["дРуГ", "Клюква"],
+  }));
+  try {
+    window.history.replaceState(null, "", "/game-search");
+    document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
+    const settings = { lobby_player_history_enabled: true, obs_enabled: false };
+    lobbyPlayerSearchFeature.enable({ settings } as FeatureContext);
+    await driveToFixpoint();
+    const form = document.querySelector<HTMLFormElement>(".pn-lobby-player-search")!;
+    const input = form.querySelector("input")!;
+    input.value = " ДрУг ";
+    const roster = [{
+      gameId: 7, players: [{ id: 11, username: "Новый", quit: true }, { id: 22, username: "Прежний" }],
+    }];
+    vi.mocked(fetchActiveGames).mockResolvedValueOnce(roster).mockResolvedValueOnce(roster).mockResolvedValueOnce(roster);
+    input.oninput!.call(input, { isTrusted: true } as InputEvent);
+    form.dispatchEvent(new FocusEvent("focusout")); // До ответа API.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(form.querySelector('[role="status"]')?.textContent).toBe("Новый — Стол №7 · выбыл");
+    form.addEventListener("pn-lobby-filter", e => e.preventDefault());
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(sendRuntime).toHaveBeenCalledWith({ type: "lobby_player_history", action: "remember", nick: "Новый" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(form.dataset.pnAliasPlayers).toBe('["id:11"]');
+    input.oninput!.call(input, { isTrusted: true } as InputEvent);
+    const buttons = form.querySelectorAll<HTMLButtonElement>(".pn-lobby-recent button");
+    buttons[1].onclick!.call(buttons[1], { isTrusted: true } as PointerEvent);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.mocked(sendRuntime).mock.calls.filter(([m]) => "type" in m && m.type === "lobby_player_history").slice(-2))
+      .toEqual([[{ type: "lobby_player_history", action: "remember", nick: "Новый" }],
+        [{ type: "lobby_player_history", action: "remember", nick: "Клюква" }]]);
+    input.value = " ДрУг ";
+    input.oninput!.call(input, { isTrusted: true } as InputEvent);
+    // Заменили таблицу: OBS включили до повторного монтажа, пока нет подсказок.
+    document.body.replaceChildren();
+    syncLobbyPlayerSearch();
+    lobbyPlayerSearchFeature.update!({ settings: { ...settings, obs_enabled: true } } as FeatureContext);
+    document.body.innerHTML = '<div><div class="p-play__lobby-table"></div></div>';
+    syncLobbyPlayerSearch();
+    const mounted = document.querySelector<HTMLFormElement>(".pn-lobby-player-search")!;
+    expect(mounted.querySelector("input")?.value).toBe("");
+    await driveToFixpoint();
+    expect(mounted.querySelector("input")?.value).toBe("");
+    expect(mounted.dataset.pnAliasPlayers).toBeUndefined();
+    expect(mounted.querySelector(".pn-lobby-recent")?.textContent).toBe("Клюква");
+  } finally {
+    store.mockImplementation(async () => ({}));
+  }
 });
 
 test("БЫЛ ПУ: только текущая договорка, одна надпись; пересадка и смена фазы её снимают", async () => {

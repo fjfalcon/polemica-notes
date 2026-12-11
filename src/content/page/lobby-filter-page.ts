@@ -1,6 +1,7 @@
 import { SITE } from "@core/selectors";
+import { lobbyPlayerKey } from "@shared/lobby-player-key";
 
-type Lobby = { players?: Array<{ username?: string }> };
+type Lobby = { players?: Array<{ id?: number | string; username?: string }> };
 interface ListVm {
   $options: { name?: string };
   $children: ListVm[];
@@ -11,6 +12,7 @@ interface ListVm {
   checkLobbyVisibility(lobby: Lobby): boolean;
   $forceUpdate(): void;
   $watch(read: () => boolean, callback: (outside: boolean) => void): () => void;
+  $watch(read: "lobbyList", callback: () => void): () => void;
 }
 
 function findList(): ListVm | undefined {
@@ -30,8 +32,10 @@ export function attachLobbyFilter(form: HTMLElement): void {
   const input = form.querySelector("input");
   if (!input) return;
   let query = "";
+  let encoded: string | undefined;
+  let matched = new Set<string>();
   let detach: (() => void) | undefined;
-  let refresh: (() => void) | undefined;
+  let refresh: ((resetPage: boolean) => void) | undefined;
   function apply(event: Event): void {
     const next = input!.value.trim().toLowerCase();
     if (!next) {
@@ -50,8 +54,10 @@ export function attachLobbyFilter(form: HTMLElement): void {
       const initialTab = vm.tab;
       filtered.getter = function () {
         const all = original.call(this);
-        return all.filter(lobby => this.checkLobbyVisibility(lobby) && lobby.players?.some(player =>
-          player.username?.toLowerCase().includes(query)));
+        return all.filter(lobby => this.checkLobbyVisibility(lobby) && lobby.players?.some(player => {
+          if (player.username?.toLowerCase().includes(query)) return true;
+          return !!player.username && matched.has(lobbyPlayerKey(player.id, player.username));
+        }));
       };
       const invalidate = () => {
         filtered.dirty = watchers.pagedLobbyList.dirty = watchers.totalPages.dirty = true;
@@ -63,20 +69,37 @@ export function attachLobbyFilter(form: HTMLElement): void {
       const offPages = vm.$watch(() => vm.page > Math.max(1, vm.totalPages), outside => {
         if (outside) vm.page = Math.max(1, vm.totalPages);
       });
-      refresh = () => { vm.page = 1; invalidate(); };
+      const offRoster = vm.$watch("lobbyList", () => form.dispatchEvent(new Event("pn-lobby-roster")));
+      refresh = resetPage => {
+        if (resetPage) vm.page = 1;
+        invalidate();
+        if (vm.page > Math.max(1, vm.totalPages)) vm.page = Math.max(1, vm.totalPages);
+      };
       detach = () => {
         offPages();
+        offRoster();
         filtered.getter = original;
         invalidate();
         vm.page = vm.tab === initialTab ? Math.max(1, Math.min(initialPage, vm.totalPages)) : 1;
         query = "";
+        encoded = undefined;
+        matched.clear();
         refresh = detach = undefined;
       };
     }
-    if (next !== query) {
-      query = next;
-      refresh();
+    const resetPage = next !== query;
+    const keys = form.dataset.pnAliasPlayers;
+    const changed = keys !== encoded;
+    if (changed) {
+      encoded = keys;
+      matched.clear();
+      try {
+        const list: unknown = keys && JSON.parse(keys);
+        if (Array.isArray(list)) matched = new Set(list.filter(k => typeof k === "string"));
+      } catch { /* Недоверенный DOM: обычный поиск продолжает работать. */ }
     }
+    query = next;
+    if (resetPage || changed) refresh(resetPage);
     event.preventDefault(); // Фильтр применён; отдельная выдача не нужна.
   }
   form.addEventListener("pn-lobby-filter", apply);

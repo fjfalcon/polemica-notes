@@ -25,7 +25,8 @@ test("штатный список фильтруется перед пагина
     page: 2, tab: "lobby",
     get totalPages(): number { return Math.ceil(filtered.getter.call(this).length / 10); },
     checkLobbyVisibility: (g: { id: number }) => g.id !== 13,
-    $watch(read: () => boolean, notify: (value: boolean) => void) {
+    $watch(read: "lobbyList" | (() => boolean), notify: (value: boolean) => void) {
+      if (read === "lobbyList") return stop;
       let previous = read();
       tick = () => {
         const value = read();
@@ -75,5 +76,5 @@ test("штатный список фильтруется перед пагина
   form.dispatchEvent(new Event("pn-lobby-release"));
   expect(filtered.getter).toBe(original);
   expect(query("x")).toBe(false);
-  expect(stop).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(4);
 });
