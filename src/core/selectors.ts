@@ -26,6 +26,7 @@ export const SITE = {
   searchBootstrap: "game-search",
   csrfParam: 'meta[name="csrf-param"]',
   csrfToken: 'meta[name="csrf-token"]',
+  paymentTextExcluded: 'script, style, noscript, textarea, select, [contenteditable], [role="textbox"], [role="log"]',
   // Игроки и их панели
   player: ".player",
   seatedPlayer: ".player:not(.judge-player)",

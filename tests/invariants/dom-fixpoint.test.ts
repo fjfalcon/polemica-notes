@@ -104,6 +104,7 @@ import { profileMmrChartFeature, syncProfileMmrRoute } from "@content/features/p
 import { classifyRoster, profileGameBadgesFeature } from "@content/features/profile-game-badges";
 import { readRatedRows } from "@content/page/profile-games-page";
 import { protocolEmojiFeature, symbolId } from "@content/features/protocol-emoji";
+import { paymentTypoFeature } from "@content/features/payment-typo";
 import { autoReadyFeature } from "@content/features/auto-ready";
 import { tableSummaryFeature } from "@content/panels/table-summary-panel";
 import { micSyncFeature } from "@content/features/mic-sync";
@@ -180,6 +181,7 @@ afterEach(() => {
   profileMmrChartFeature.disable();
   profileGameBadgesFeature.disable();
   protocolEmojiFeature.disable();
+  paymentTypoFeature.disable();
   autoReadyFeature.disable();
   tableSummaryFeature.disable();
   micSyncFeature.disable();
@@ -196,6 +198,37 @@ afterEach(() => {
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("Экран оплаты: исправляется только подпись над «Тариф активирован» и «Играть»", async () => {
+  window.history.replaceState(null, "", "/");
+  const typo = "Оплатьа прошла успешно";
+  const title = "<h1>Тариф активирован</h1>";
+  const play = "<button>Играть</button>";
+  const others = `<p>${typo}</p><p>Ошибка оплаты</p>
+    <div contenteditable><p>${typo}</p>${title}${play}</div>
+    <div><textarea>${typo}</textarea>${title}${play}</div>
+    <p>Цитата: <em>${typo}</em><br>Тариф активирован</p>
+    <div><p>Цитата: ${typo}</p>${title}${play}</div>`;
+  document.body.innerHTML = `<aside>${others}</aside><main><p><span> ${typo}\n</span></p>${title}</main>`;
+  const aside = document.querySelector("aside")!;
+  const before = aside.innerHTML;
+  const main = document.querySelector("main")!;
+  const message = main.querySelector("span")!.firstChild!;
+  paymentTypoFeature.enable({} as FeatureContext);
+  expect(message.textContent).toBe(` ${typo}\n`);
+  main.insertAdjacentHTML("beforeend", play);
+  expect((await driveToFixpoint()).settled).toBe(true);
+  expect(message.textContent).toBe(" Оплата прошла успешно\n");
+  expect(aside.innerHTML).toBe(before);
+  paymentTypoFeature.disable();
+  expect(message.textContent).toBe(` ${typo}\n`);
+
+  paymentTypoFeature.enable({} as FeatureContext);
+  expect(message.textContent).toBe(" Оплата прошла успешно\n");
+  message.textContent = "Платёж отменён";
+  paymentTypoFeature.disable();
+  expect(message.textContent).toBe("Платёж отменён");
 });
 
 test("Полоса очередей зрителя: выбор режима и шага не перерисовывает себя", async () => {

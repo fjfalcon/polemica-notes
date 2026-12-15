@@ -39,6 +39,7 @@ import { pauseHotkeyFeature } from "./features/pause-hotkey";
 import { f5RefreshFeature } from "./features/f5-refresh";
 import { roleMarkerFeature } from "./features/role-marker";
 import { protocolEmojiFeature } from "./features/protocol-emoji";
+import { paymentTypoFeature } from "./features/payment-typo";
 import { updateNotifyFeature } from "./features/update-notify";
 import { connectionDiagFeature, syncConnectionDiagRoute } from "./features/connection-diag";
 import { queueGuardFeature, syncQueueGuardRoute } from "./features/queue-guard";
@@ -98,6 +99,7 @@ const manager = new FeatureManager().register(
   f5RefreshFeature,
   roleMarkerFeature,
   protocolEmojiFeature,
+  paymentTypoFeature,
   updateNotifyFeature,
   connectionDiagFeature,
   queueGuardFeature,
