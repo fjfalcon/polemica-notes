@@ -13,7 +13,7 @@ export interface ResumeClient {
   isSearching?: boolean;
   isIniSearch?: boolean;
   isFoundGame?: boolean;
-  userInGame?: boolean;
+  userInGame?: boolean | number | null;
   /** Сайт (12.11.2026): сессия сокета принята хотя бы раз на этой загрузке. */
   sessionAccepted?: boolean;
   startSearch(): void;

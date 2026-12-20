@@ -478,7 +478,7 @@ test("handoff в скрытой вкладке сохраняется до во�
  ])("handoff %s preserves the evidence of queue acceptance", (kind, queued) => {
   const resume = vi.fn(); setDirectRequeuePort({ prepare: vi.fn(), cancel: vi.fn(), start: () => false, resume });
   const signal = Date.now(); freshBridge();
-  sessionStorage.setItem("pn_direct_requeue_handoff", kind === "legacy" ? String(signal) : JSON.stringify({ signalAt: signal, queued }));
+  sessionStorage.setItem("pn_direct_requeue_handoff", kind === "legacy" ? String(signal) : JSON.stringify({ signalAt: signal, queued, previousGameId: 87 }));
   playButton(); queueRequeueFeature.enable(ctx);
-  expect(resume).toHaveBeenCalledExactlyOnceWith(signal, queued); expect(safeClick).not.toHaveBeenCalled();
+  expect(resume).toHaveBeenCalledExactlyOnceWith(signal, queued, kind === "legacy" ? undefined : 87); expect(safeClick).not.toHaveBeenCalled();
  });

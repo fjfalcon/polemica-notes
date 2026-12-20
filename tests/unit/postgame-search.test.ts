@@ -1558,7 +1558,7 @@ describe("postgame: prepared search after a finished match", () => {
     result("quit-confirmed", signalAt);
     if (queued) result("queued", signalAt);
     landOnSearch();
-    expect(port.resume).toHaveBeenCalledExactlyOnceWith(signalAt, queued);
+    expect(port.resume).toHaveBeenCalledExactlyOnceWith(signalAt, queued, nextGame);
     expect(clicked()).toHaveLength(0);
     expect(canPostgameDirectAct(signalAt, "resume")).toBe(true);
     postgameDirectResumeFinished("refused", signalAt);

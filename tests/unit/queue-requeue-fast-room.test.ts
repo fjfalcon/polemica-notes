@@ -377,6 +377,21 @@ test("мост после отсрочки ввода помнит время с
 });
 
 describe("прямой запрос из комнаты",()=>{
+  test.each([true, false])("номер стола переживает исчезновение шапки при роспуске, быстрый старт=%s", queued => {
+    setDirectRequeuePort({ prepare: vi.fn(), cancel: vi.fn(), start: () => queued, resume: vi.fn() });
+    pregameWithCountdown(true, "00:02");
+    document.body.insertAdjacentHTML("beforeend", '<div class="game-info-block__section section game-id">#813</div>');
+    queueRequeueFeature.enable(ctx);
+    document.querySelector(".game-id")!.remove();
+    const at = Date.now();
+    roomEvent("on_stop_game");
+    if (queued) {
+      expect(sessionStorage.getItem("pn_direct_requeue_handoff")).toBeNull();
+      noteDirectRequeueResult("queued", at, at, at);
+    }
+    expect(JSON.parse(sessionStorage.getItem("pn_direct_requeue_handoff")!))
+      .toEqual({ signalAt: at, queued, previousGameId: 813 });
+  });
   test("подготовленный сокет запускается по роспуску, переход только после ACK",()=>{
     const start=vi.fn(()=>true);const handoff=vi.fn();setDirectRequeuePort({prepare:vi.fn(),cancel:vi.fn(),start,handoff});
     pregameWithCountdown(true,"00:02");queueRequeueFeature.enable(ctx);

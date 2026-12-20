@@ -13,7 +13,7 @@ vi.mock("@content/features/postgame-search", () => ({ setDirectPostgamePort: moc
   notePostgameDirectResult: mocks.postgameResult, canPostgameDirectAct: mocks.postgameAuth, postgameDirectResumeFinished: mocks.postgameResume,
   notePostgameWarmExpired: mocks.postgameExpired }));
 import { setupDirectRequeue } from "@content/direct-requeue-transport";
-interface Port { prepare(): void; cancel(): void; start(at: number): boolean; resume(at: number, queued: boolean): void; enterGame(): boolean; handoff(): void }
+interface Port { prepare(): void; cancel(): void; start(at: number): boolean; resume(at: number, queued: boolean, previousGameId?: number): void; enterGame(): boolean; handoff(): void }
 let queue: Port, postgame: Port;
 let commands: { op: string; epoch: number; signalAt: number }[] = [];
 /** Ответы о разрешении, ушедшие странице через приватный порт. */
@@ -88,6 +88,19 @@ test("found game enters once and resume results reach only their owner", async (
 test("conflicting resume is refused without destroying the active owner", async () => {
   await prepare(queue); postgame.resume(123, true);
   expect(mocks.postgameResume).toHaveBeenCalledWith("refused", 123); expect(queue.start(123)).toBe(true);
+});
+
+test("номер комнаты передаётся через порт, события панели не повторяют завершение поиска", async () => {
+  await prepare(queue);
+  queue.resume(123, true, 813);
+  await Promise.resolve();
+  expect(commands.at(-1)).toMatchObject({ op: "resume", signalAt: 123, queued: true, previousGameId: 813 });
+  report("resume-already-searching");
+  report("stale-room-cleared");
+  report("group-pending");
+  report("group-ready");
+  expect(mocks.queueResume).toHaveBeenCalledExactlyOnceWith("already-searching", 123);
+  expect(mocks.queueResult).not.toHaveBeenCalled();
 });
 
 test("BFCache return cannot reuse PAGE readiness disposed at pagehide", async () => {

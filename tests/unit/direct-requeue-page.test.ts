@@ -11,8 +11,8 @@ const pagePort = { postMessage: vi.fn(), onmessage: null as ((event: MessageEven
 function answer(id: unknown, epochOf: unknown, ok: boolean) { pagePort.onmessage!({ data: { authority: true, id, epoch: epochOf, ok } } as MessageEvent); }
 let reports: any[], epoch = 0;
 const markup = `<meta name="csrf-param" content="_csrf-test"><meta name="csrf-token" content="fake-csrf"><game-search current-user='{"id":7,"mmr":{"value":1200}}' :verification-statuses='{"isVerified":true}' rating-game-search-service-url="https://game.polemicagame.com/search" :new-game-service='{"httpUrl":"https://game.polemicagame.com"}'></game-search>`;
-function command(op: string, signalAt = Date.now(), queued = false) {
-  pagePort.onmessage!({ data: { op, signalAt, epoch, queued } } as MessageEvent);
+function command(op: string, signalAt = Date.now(), queued = false, previousGameId?: unknown) {
+  pagePort.onmessage!({ data: { op, signalAt, epoch, queued, previousGameId } } as MessageEvent);
 }
 function fire(name: string, value?: unknown) { for (const cb of [...(events.get(name) || [])]) cb(value); }
 function mount() {
@@ -67,6 +67,141 @@ test("восстановление имеет проверенное время 
 });
 test("молчащий socket заканчивает восстановление timeout", async () => {
   mount(); command("resume"); await vi.advanceTimersByTimeAsync(10_001); expect(reports.some(x => x.state === "resume-timeout")).toBe(true);
+});
+
+describe("панель поиска после подтверждённого перехода из комнаты", () => {
+  function panel() {
+    const { p } = mount();
+    const unwatch = vi.fn();
+    let flush = () => {};
+    Object.assign(p, {
+      socket: created, socketInitialized: true, sessionAccepted: true, isSearching: true, isFoundGame: false, gameType: "league",
+      user: { id: 7 }, $parent: { $refs: { gameSearchLobbyRef: { lobbyList: [] } } },
+      userInGame: null, searchState: { timeInSearch: 420 },
+      storeChangeUserInGame: vi.fn((id: null) => { p.userInGame = id; }),
+      $watch: vi.fn((read: () => string, change: () => void) => {
+        let last = read();
+        flush = () => {
+          for (let i = 0; i < 5; i++) {
+            const current = read();
+            if (current === last) return;
+            last = current;
+            change();
+          }
+          throw Error("не достигнуто стабильное состояние");
+        };
+        return unwatch;
+      }),
+    });
+    return { p, unwatch, update: (patch: object) => { Object.assign(p, patch); flush(); } };
+  }
+
+  test.each([true, false])("список до и после приглашения, ACK в комнате=%s", async queued => {
+    const { p, update, unwatch } = panel();
+    p.userInGame = 813;
+    p.$parent.$refs.gameSearchLobbyRef.lobbyList = [
+      { gameId: 814, players: [{ id: 8 }] }, { gameId: 813, players: [{ id: 7 }] },
+    ];
+    command("resume", Date.now(), queued, 813);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p.userInGame).toBeNull();
+    const group = { ready: false };
+    update({ searchState: { group } });
+    update({ userInGame: 813 });
+    expect(p.userInGame).toBeNull();
+    expect(p.searchState.group).toBe(group);
+    update({ searchState: { group: { ready: true } } });
+    expect(p.storeChangeUserInGame.mock.calls).toEqual([[null], [null]]);
+    expect(reports.map(x => x.state).filter(s => !s.startsWith("authorize-")))
+      .toEqual(["resume-already-searching", "stale-room-cleared", "group-pending", "group-ready"]);
+    expect(p.startSearch).not.toHaveBeenCalled();
+    expect(p.disconnectSocket).not.toHaveBeenCalled();
+    expect(created.emit).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    update({ isFoundGame: true, userInGame: 813 });
+    expect(p.userInGame).toBe(813);
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    { userInGame: 814 }, { userInGame: true }, { userInGame: "813" }, { socket: { connected: false } },
+    { sessionAccepted: false }, { socketInitialized: false }, { gameType: "lobby" }, { socketConnectionRefused: true },
+    { isIniSearch: true }, { isQuitingFromGame: true }, { showQuitAskModal: true },
+    { user: null }, { $parent: null }, { $parent: { $refs: { gameSearchLobbyRef: { inLobby: true, lobbyList: [] } } } },
+  ])("не сбрасываем игру при %j", async patch => {
+    const { p } = panel();
+    Object.assign(p, { userInGame: 813 }, patch);
+    command("resume", Date.now(), true, 813);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p.storeChangeUserInGame).not.toHaveBeenCalled();
+  });
+
+  test.each([undefined, null, true, "813", -1, 0, 0.1, Number.MAX_SAFE_INTEGER + 1])(
+    "старая или повреждённая метка с previousGameId=%j не разрешает правку", async id => {
+      const { p } = panel();
+      p.userInGame = 813;
+      command("resume", Date.now(), true, id);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(p.$watch).not.toHaveBeenCalled();
+      expect(reports.at(-1)?.state).toBe("resume-already-searching");
+    },
+  );
+  test.each(["restored", "new"])("первое подтверждение пришло уже на странице поиска: %s", async outcome => {
+    const { p } = panel();
+    Object.assign(p, { userInGame: 813, isSearching: false, isIniSearch: true });
+    command("resume", Date.now(), false, 813);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p.storeChangeUserInGame).not.toHaveBeenCalled();
+    p.isSearching = true; p.isIniSearch = false;
+    if (outcome === "restored") fire("session_initialized", { timeInSearch: 420 });
+    else fire("on_start_game_search", { success: true });
+    expect(p.userInGame).toBeNull();
+    expect(reports.slice(-2).map(x => x.state)).toEqual([`resume-${outcome}`, "stale-room-cleared"]);
+  });
+
+  test("в одном обновлении списка игрок есть в новой и старой комнате: сохраняем решение сайта", async () => {
+    const { p, update, unwatch } = panel();
+    command("resume", Date.now(), true, 813);
+    await vi.advanceTimersByTimeAsync(1);
+    const games = [814, 813].map(gameId => ({ gameId, players: [{ id: 7 }] }));
+    // Vue объединяет синхронные записи до конца прохода fetchLobbyList.
+    for (const game of games) p.userInGame = game.gameId;
+    p.$parent.$refs.gameSearchLobbyRef.lobbyList = games;
+    update({});
+    expect(p.userInGame).toBe(813);
+    expect(p.storeChangeUserInGame).not.toHaveBeenCalled();
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  test("ограничиваем число повторных исправлений, сообщение пишем один раз", async () => {
+    const { p, update, unwatch } = panel();
+    command("resume", Date.now(), true, 813);
+    await vi.advanceTimersByTimeAsync(1);
+    for (let i = 0; i < 15; i++) update({ userInGame: 813 });
+    expect(p.storeChangeUserInGame).toHaveBeenCalledTimes(12);
+    expect(reports.filter(x => x.state === "stale-room-cleared")).toHaveLength(1);
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  test.each(["cancel", "pagehide", "timeout", "new-game", "stop", "socket", "disconnect"])(
+    "завершаем наблюдение: %s", async reason => {
+      const { p, unwatch, update } = panel();
+      command("resume", Date.now() - 44_000, true, 813);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(unwatch).not.toHaveBeenCalled();
+      if (reason === "pagehide") window.dispatchEvent(new Event("pagehide"));
+      if (reason === "cancel") command("cancel");
+      if (reason === "timeout") await vi.advanceTimersByTimeAsync(999);
+      if (reason === "new-game") update({ userInGame: 814 });
+      if (reason === "stop") update({ isSearching: false });
+      if (reason === "socket") update({ socket: { connected: true } });
+      if (reason === "disconnect") { created.connected = false; update({}); }
+      expect(unwatch).toHaveBeenCalledOnce();
+      update({ userInGame: 813, isSearching: true });
+      expect(p.storeChangeUserInGame).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });
 test("нет разрешения — startSearch не вызывается", async () => {
   const { p } = mount(); pagePort.postMessage.mockImplementation((data: any) => {

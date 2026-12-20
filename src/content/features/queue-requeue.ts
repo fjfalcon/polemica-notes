@@ -72,6 +72,7 @@
 import { onDomChange, safeClick, isVisible } from "@core/dom";
 import { SITE, TEXT, SITE_CLASS } from "@core/selectors";
 import { isGameRoomPath, isSearchPath } from "@shared/routes";
+import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
 import { log } from "@core/log";
 import { showToast } from "@core/toast";
 import { parseMark, refreshMark, validateMark, serializeMark } from "./requeue-pending";
@@ -142,7 +143,7 @@ export interface DirectRequeuePort {
   prepare(): void;
   cancel(): void;
   start(signalAt: number): boolean;
-  resume?(signalAt: number, queued: boolean): void;
+  resume?(signalAt: number, queued: boolean, previousGameId?: number): void;
   enterGame?(): boolean;
   handoff?(): void;
 }
@@ -159,10 +160,13 @@ const DIRECT_SILENCE_MS = 10_000;
 let directStartedAt = 0;
 let directResuming = false, directResumeRequested = false, directResumeAt = 0;
 let directResumeQueued = false;
+let disbandedGameId: number | undefined;
+let resumeGameId: number | undefined;
 const DIRECT_HANDOFF_KEY = "pn_direct_requeue_handoff";
-const DIRECT_HANDOFF_TTL = 45_000;
 function writeDirectHandoff(signalAt: number, queued: boolean): void {
-  try { sessionStorage.setItem(DIRECT_HANDOFF_KEY, JSON.stringify({ signalAt, queued })); }
+  try { sessionStorage.setItem(DIRECT_HANDOFF_KEY, JSON.stringify({
+    signalAt, queued, previousGameId: disbandedGameId,
+  })); }
   catch { /* ordinary site recovery remains available */ }
 }
 
@@ -182,7 +186,7 @@ export function directResumeFinished(state: string, signalAt = directResumeAt): 
 function tryDirectResume(): void {
   if (!directResuming) return;
   const now = Date.now();
-  if (now - directResumeAt >= DIRECT_HANDOFF_TTL || now < directResumeAt) {
+  if (now - directResumeAt >= DIRECT_HANDOFF_TTL_MS || now < directResumeAt) {
     directPort?.cancel(); directResumeFinished("timeout"); return;
   }
   if (!canResumeDirectSearch()) {
@@ -190,7 +194,7 @@ function tryDirectResume(): void {
     return;
   }
   if (!directResumeRequested && directPort?.resume) {
-    directResumeRequested = true; directPort.resume(directResumeAt, directResumeQueued);
+    directResumeRequested = true; directPort.resume(directResumeAt, directResumeQueued, resumeGameId);
   }
 }
 export function noteDirectRequeueResult(state: string, signalAt: number, sentAt: number, at: number, firstSentAt = sentAt, attempt = 1): void {
@@ -745,6 +749,8 @@ function roomTick(): void {
     const seconds = parseCountdownSeconds(timer.textContent);
     if (seconds >= 0 && seconds !== disbandmentLastSeconds) {
       disbandmentLastSeconds = seconds;
+      // Экран роспуска может заменить шапку с номером раньше on_stop_game.
+      if (roomReady && seconds <= PRERENDER_LEAD_S) disbandedGameId = roomGameId(disbandedGameId);
       // Метка времени — по СМЕНЕ значения (см. комментарий у поля).
       disbandmentSampleChangedAt = Date.now();
     }
@@ -910,6 +916,7 @@ function roomTick(): void {
       "роспуск без подтверждённой готовности — уводим на страницу поиска БЕЗ автоклика «Играть»",
     );
   }
+  if (roomReady && directPort) disbandedGameId = roomGameId(disbandedGameId);
   if(roomReady&&stopGameSignalAt&&directPort?.start(stopGameSignalAt)){
     directPending=true;directQueued=false;directGameFound=false;directHandoffAt=0;
     directStartedAt=Date.now();scheduleDecision(DIRECT_SILENCE_MS+50);return;
@@ -1087,9 +1094,10 @@ function consumePendingFromRoom(): void {
       const mark = raw === null ? null : JSON.parse(raw);
       // Legacy timestamps carry no evidence that the server accepted a search.
       const signal = typeof mark === "number" ? mark : mark?.signalAt;
-      if (Number.isSafeInteger(signal) && signal > 0 && signal <= Date.now() && Date.now() - signal < DIRECT_HANDOFF_TTL) {
+      if (Number.isSafeInteger(signal) && signal > 0 && signal <= Date.now() && Date.now() - signal < DIRECT_HANDOFF_TTL_MS) {
         clearPending(); directResuming = true; directResumeRequested = false;
         directResumeAt = signal; directResumeQueued = mark?.queued === true;
+        resumeGameId = previousGameId(mark?.previousGameId);
         tryDirectResume(); return;
       }
       sessionStorage.removeItem(DIRECT_HANDOFF_KEY);
@@ -1274,6 +1282,7 @@ function syncRoute(): void {
 
 /** Сброс состояния комнатного эпизода (уход со страницы / выключение). */
 function resetRoomEpisode(): void {
+  disbandedGameId = resumeGameId = undefined;
   directPending=false;directQueued=false;directGameFound=false;directHandoffAt=0;directResumeRequested=false;directResuming=false;
   roomReady = false;
   gameStarted = false;

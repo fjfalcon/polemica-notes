@@ -61,6 +61,7 @@
 import { onDomChange, safeClick, isVisible } from "@core/dom";
 import { SITE, TEXT, hasPhaseMarker, matchFinishedVisible } from "@core/selectors";
 import { gameRouteKey, isGameRoomPath, isSearchPath } from "@shared/routes";
+import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
 import { isRunningStageText } from "./queue-requeue";
 import { log } from "@core/log";
 import { fetchQueueState, QUEUE_TITLES } from "@core/queue-state";
@@ -387,7 +388,7 @@ export interface DirectPostgamePort {
   prepare(): void;
   cancel(): void;
   start(signalAt: number): boolean;
-  resume(signalAt: number, queued: boolean): void;
+  resume(signalAt: number, queued: boolean, previousGameId?: number): void;
   enterGame(): boolean;
   handoff?(): void;
 }
@@ -405,11 +406,11 @@ interface PostgameDirectRun {
 interface PostgameDirectResume {
   signalAt: number;
   queued: boolean;
+  previousGameId?: number;
   requested: boolean;
 }
 
 const DIRECT_WINDOW_MS = 20_000;
-const DIRECT_RESUME_TTL_MS = 45_000;
 let postgameDirectPort: DirectPostgamePort | null = null;
 let directWarmIdentity: string | null = null;
 let postgameDirectRun: PostgameDirectRun | null = null;
@@ -436,14 +437,8 @@ function finishedGameIdentity(): string | null {
   if (!settings || settings.postgame_requeue_enabled === false ||
       settings.postgame_skip_confirm_enabled === false || !canLeaveRoom() || !matchFinishedVisible() ||
       isViewerMode()) return null;
-  const ids = [
-    new URLSearchParams(location.search).get("game_id"),
-    location.pathname.match(/^\/game\/(\d+)(?:\/|$)/)?.[1],
-    document.querySelector(SITE.gameIdBlock)?.textContent?.match(/\d+/)?.[0],
-    document.querySelector(SITE.gameIdAttr)?.getAttribute("data-game-id"),
-  ].filter((id): id is string => typeof id === "string" && id !== "");
-  if (!ids.length || ids.some(id => !/^[1-9]\d*$/.test(id) || id !== ids[0])) return null;
-  return `${gameRouteKey(location)}#${ids[0]}`;
+  const id = roomGameId();
+  return id ? `${gameRouteKey(location)}#${id}` : null;
 }
 
 function removeDirectMark(signalAt: number): void {
@@ -460,6 +455,7 @@ function writeDirectPostgameMark(value: PostgameDirectRun): boolean {
     const base = refreshMark({ issuedAt: value.signalAt, refreshedAt: value.signalAt }, Date.now());
     sessionStorage.setItem(POSTGAME_PENDING_KEY, JSON.stringify({
       ...base, direct: true, stage: value.stage, signalAt: value.signalAt,
+      previousGameId: value.stage === "quitting" ? undefined : roomGameId(),
     }));
     return true;
   } catch { return false; }
@@ -514,7 +510,7 @@ export function canPostgameDirectAct(
     return !!value && value.signalAt === signalAt && !!settings &&
       settings.postgame_requeue_enabled !== false && settings.postgame_skip_confirm_enabled !== false &&
       isSearchPath(location.pathname) && !document.hidden &&
-      Date.now() >= signalAt && Date.now() - signalAt < DIRECT_RESUME_TTL_MS &&
+      Date.now() >= signalAt && Date.now() - signalAt < DIRECT_HANDOFF_TTL_MS &&
       Date.now() - lastTrustedInputAt >= USER_BACKOFF_MS;
   }
   const value = postgameDirectRun;
@@ -613,22 +609,22 @@ export function postgameDirectResumeFinished(state: string, signalAt: number): v
 function tryPostgameDirectResume(): void {
   const value = postgameDirectResume;
   if (!value) return;
-  if (Date.now() < value.signalAt || Date.now() - value.signalAt >= DIRECT_RESUME_TTL_MS) {
+  if (Date.now() < value.signalAt || Date.now() - value.signalAt >= DIRECT_HANDOFF_TTL_MS) {
     postgameDirectPort?.cancel();
     postgameDirectResumeFinished("timeout", value.signalAt);
     return;
   }
   if (!canPostgameDirectAct(value.signalAt, "resume")) {
     scheduleDecision(document.hidden
-      ? value.signalAt + DIRECT_RESUME_TTL_MS - Date.now() + 50
+      ? value.signalAt + DIRECT_HANDOFF_TTL_MS - Date.now() + 50
       : Math.max(FOREGROUND_GRACE_MS, lastTrustedInputAt + USER_BACKOFF_MS - Date.now() + 100));
     return;
   }
   if (!value.requested && postgameDirectPort) {
     value.requested = true;
-    postgameDirectPort.resume(value.signalAt, value.queued);
+    postgameDirectPort.resume(value.signalAt, value.queued, value.previousGameId);
   }
-  scheduleDecision(value.signalAt + DIRECT_RESUME_TTL_MS - Date.now() + 50);
+  scheduleDecision(value.signalAt + DIRECT_HANDOFF_TTL_MS - Date.now() + 50);
 }
 
 /** Переподготовок после истечения — одна на матч: молчаливой потере ускорения — нет, бесконечным — тоже нет. */
@@ -859,7 +855,8 @@ function consumePending(): void {
       return;
     }
     if (settings?.postgame_skip_confirm_enabled === false) return;
-    postgameDirectResume = { signalAt, queued: direct.stage === "queued", requested: false };
+    postgameDirectResume = { signalAt, queued: direct.stage === "queued", requested: false,
+      previousGameId: previousGameId(direct.previousGameId) };
     try { sessionStorage.setItem(POSTGAME_PENDING_KEY, raw as string); } catch { /* bounded in-memory recovery */ }
     tryPostgameDirectResume();
     return;

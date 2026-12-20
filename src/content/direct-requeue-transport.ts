@@ -27,7 +27,8 @@ export function setupDirectRequeue(): void {
   let installed: Promise<boolean> | null = null;
   let loadFailures = 0, lastLoadFailureAt = 0;
   let pagePort: MessagePort | null = null;
-  const command = (op: string, signalAt = 0, queued = false) => pagePort?.postMessage({ op, signalAt, epoch, queued });
+  const command = (op: string, signalAt = 0, queued = false, previousGameId?: number) =>
+    pagePort?.postMessage({ op, signalAt, epoch, queued, previousGameId });
   const ensure = (): Promise<boolean> => {
     if (installed) return installed;
     installed = new Promise(resolve => {
@@ -96,14 +97,14 @@ export function setupDirectRequeue(): void {
       if (owner !== scope || !found || !requested) return false;
       found = false; command("enter"); return true;
     },
-    resume(signalAt: number, queued: boolean) {
+    resume(signalAt: number, queued: boolean, previousGameId?: number) {
       if (owner !== null && owner !== scope && requested) { finishResume(scope, "refused", signalAt); return; }
       owner = scope; requested = true; ready = found = false;
       const token = ++epoch;
       void ensure().then(ok => {
         if (token !== epoch || owner !== scope) return;
         if (!ok) { finishResume(scope, "refused", signalAt); return; }
-        command("resume", signalAt, queued);
+        command("resume", signalAt, queued, previousGameId);
       });
     },
   });
@@ -119,6 +120,15 @@ export function setupDirectRequeue(): void {
     if (data?.source !== "pn-direct-requeue" || data.epoch !== epoch || owner === null) return;
     const scope = owner;
     const logger = scope === "queue" ? "queue-requeue" : "postgame-search";
+    if (data.state === "stale-room-cleared") {
+      log.info(logger, "активный поиск: снята устаревшая отметка прошлой комнаты");
+      return;
+    }
+    if (data.state === "group-pending" || data.state === "group-ready") {
+      log.info(logger, data.state === "group-ready"
+        ? "поиск: сервер подтвердил принятие игры" : "поиск: получено приглашение в игру");
+      return;
+    }
     if (["authorize-resume", "authorize-quit", "authorize-start"].includes(data.state)) {
       const token = epoch;
       const action = data.state.slice(10) as "quit" | "start" | "resume";

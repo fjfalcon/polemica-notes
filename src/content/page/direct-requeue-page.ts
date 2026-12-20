@@ -2,9 +2,10 @@ import { SITE } from "@core/selectors";
 import { connectSearchSocket } from "./search-socket";
 import { DirectSearch, type FoundGame, type SearchOutcome } from "./direct-search";
 import { parseSearchBootstrap, applySearchAvailability, type SearchBootstrap } from "./search-bootstrap";
-import { ResumeSearch, type ResumeClient, type ResumeResult } from "./resume-search";
+import { ResumeSearch, type ResumeResult } from "./resume-search";
+import { watchSearchPanel, type SearchPanel } from "./search-panel-recovery";
 
-interface Proxy extends ResumeClient { $children?: Proxy[]; returnToGame?: () => void }
+interface Proxy extends SearchPanel { $children?: Proxy[]; returnToGame?: () => void }
 function client(doc: Document): Proxy | null {
   const root = doc.querySelector(SITE.vueRoot) as (Element & { __vue__?: Proxy }) | null;
   const queue = root?.__vue__ ? [root.__vue__] : [];
@@ -18,7 +19,7 @@ function client(doc: Document): Proxy | null {
   }
   return null;
 }
-interface Command { op: string; signalAt: number; epoch: number; queued?: boolean }
+interface Command { op: string; signalAt: number; epoch: number; queued?: boolean; previousGameId?: number }
 interface Run {
   epoch: number;
   signalAt: number;
@@ -30,6 +31,7 @@ interface Run {
   config?: SearchBootstrap;
   fetch?: AbortController;
   resume?: ResumeSearch;
+  stopPanelWatch?: () => void;
   /** Передано странице поиска/игре: дальше отмена только закрывает, поиск не снимает. */
   handedOff?: boolean;
   timers: Set<ReturnType<typeof setTimeout>>;
@@ -71,6 +73,7 @@ function cancel(stopSearch = false): void {
   old.fetch?.abort();
   if (stopSearch && !old.handedOff) old.search?.stop(); else old.search?.dispose();
   old.resume?.cancel();
+  old.stopPanelWatch?.();
   for (const timer of old.timers) clearTimeout(timer);
   for (const abort of [...old.authorizations]) abort();
   old.timers.clear(); old.authorizations.clear();
@@ -192,7 +195,7 @@ function resumeResult(value: Run, proxy: Proxy, outcome: ResumeResult): void {
   }
   report(value, `resume-${outcome.state}`, outcome.state === "restored" ? { timeInSearch: outcome.timeInSearch } : {});
 }
-function resume(value: Run, queued: boolean): void {
+function resume(value: Run, queued: boolean, previousGameId?: number): void {
   const deadline = Date.now() + 10_000;
   const probe = async () => {
     if (!current(value)) return;
@@ -201,7 +204,14 @@ function resume(value: Run, queued: boolean): void {
     const proxy = client(document);
     if (proxy) {
       value.resume = new ResumeSearch(proxy, { confirmedQueue: queued, authorize: () => authorize(value),
-        result: outcome => resumeResult(value, proxy, outcome), timeoutMs: Math.max(1, deadline - Date.now()) });
+        result: outcome => {
+          resumeResult(value, proxy, outcome);
+          // Подтверждение могло впервые прийти уже на /game-search.
+          // Для in_game по-прежнему нужен ACK из комнаты (confirmedQueue).
+          if (current(value) && ["restored", "new", "already-searching"].includes(outcome.state)) {
+            value.stopPanelWatch = watchSearchPanel(proxy, value.signalAt, previousGameId, event => report(value, event));
+          }
+        }, timeoutMs: Math.max(1, deadline - Date.now()) });
       value.resume.start();
     } else if (Date.now() < deadline) later(value, () => { void probe(); }, 100);
     else report(value, "resume-timeout");
@@ -216,7 +226,7 @@ function handleCommand(command: Command): void {
     cancel(); lastEpoch = command.epoch;
     const value: Run = { epoch: command.epoch, signalAt: command.signalAt || 0, timers: new Set(), authorizations: new Set() };
     run = value;
-    if (command.op === "prepare") void prepare(value); else resume(value, command.queued === true);
+    if (command.op === "prepare") void prepare(value); else resume(value, command.queued === true, command.previousGameId);
     return;
   }
   const value = run;
