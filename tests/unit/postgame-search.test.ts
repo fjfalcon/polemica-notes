@@ -10,8 +10,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 let domSubscriber: (() => void) | null = null;
+let immediate: (() => void) | null = null;
 
 vi.mock("@core/dom", () => ({
+  onDomChangeImmediate: vi.fn((cb: () => void) => {
+    immediate = cb;
+    return () => { immediate = null; };
+  }),
   onDomChange: vi.fn((cb: () => void) => {
     domSubscriber = cb;
     return () => {
@@ -410,6 +415,34 @@ describe("поиск: машина «выйти из игры → Играть»
     expect(clicked().at(-1)?.className, "модалку жмём в пределах ~0.3 с").toBe(
       "confirmQuit__content-btn",
     );
+  });
+
+  test("сайт оставляет подтверждение до ответа POST: один выход и продолжаем после ответа", async () => {
+    plantMark();
+    confirmQuitModal();
+    enableOnSearch();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(clicked()).toHaveLength(1);
+    document.body.innerHTML = "";
+    playButton();
+    domSubscriber?.();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(clicked().map(c => c.textContent)).toEqual(["Покинуть лобби", "Играть"]);
+  });
+
+  test("мгновенное приглашение завершает переход даже без секундомера", async () => {
+    plantMark();
+    playButton();
+    enableOnSearch();
+    await vi.advanceTimersByTimeAsync(8200);
+    document.body.innerHTML = '<div class="p-play__profile-accept cursor-pointer">Принять игру</div>';
+    immediate?.();
+    await vi.advanceTimersByTimeAsync(100);
+    document.body.innerHTML = "";
+    decideBlock();
+    domSubscriber?.();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(clicked().map(c => c.textContent)).toEqual(["Играть"]);
   });
 
   test("повтор ТОГО ЖЕ шага по-прежнему ждёт секунду с лишним", async () => {

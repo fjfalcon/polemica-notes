@@ -27,6 +27,7 @@ import {
   saveNotes,
   mergeNotes,
   normalizeNoteRecord,
+  noteChanged,
   MAX_OWN_NOTE_TEXT,
   mergeNickKeysIntoId,
   canonicalUserId,
@@ -81,6 +82,7 @@ export function applyNoteOps(ops: NoteOp[]): Promise<NotesResultMsg> {
       log.warn("notes-coordinator", "read failed, write refused");
       return { ok: false, reason: "read_failed" };
     }
+    if (ops.some(op => op && noteChanged(notes, op))) return { ok: false, reason: "conflict" };
     const next: NotesMap = { ...notes };
     let truncated = 0;
     let skipped = 0;

@@ -126,7 +126,7 @@ function tick(): void {
     resetRoomLatches();
   }
   if (!isGameRoomPath(location.pathname)) return;
-  if (clickedThisRoom) return;
+  if (seenActiveThisRoom || (clickedThisRoom && !verifyTimer)) return;
 
   const btn = findReadyButton();
   if (!btn) {
@@ -139,7 +139,7 @@ function tick(): void {
     seenActiveThisRoom = true;
     return;
   }
-  if (seenActiveThisRoom) return; // ставили и сняли — воля игрока
+  if (clickedThisRoom) return;
   if (btn.classList.contains(SITE_CLASS.disabled)) return;
   if (!isVisible(btn)) return;
 
@@ -172,7 +172,12 @@ export const autoReadyFeature: Feature = {
     lastTrustedInputAt = 0;
     // capture на документе: видим ввод раньше любых обработчиков сайта.
     trustedListener = (e: Event) => {
-      if (e.isTrusted) noteTrustedInput();
+      if (!e.isTrusted) return;
+      noteTrustedInput();
+      // Захват до обработчика сайта: даже очень короткий active может
+      // исчезнуть в пределах одного прохода общего наблюдателя.
+      if (e.target instanceof Element && e.target.closest(SITE.readyButton) &&
+          findReadyButton()?.classList.contains(SITE.readyButtonActiveClass)) seenActiveThisRoom = true;
     };
     document.addEventListener("pointerdown", trustedListener, true);
     document.addEventListener("keydown", trustedListener, true);

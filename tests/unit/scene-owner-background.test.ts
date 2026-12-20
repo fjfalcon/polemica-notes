@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 const store = vi.hoisted(() => ({ data: {} as Record<string, unknown> }));
 const settings = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const wiring = vi.hoisted(() => ({
+  otherRoom: false,
+  guarded: false,
+  guards: [] as boolean[],
   onMessage: [] as ((msg: unknown, sender: unknown) => unknown)[],
   onRemoved: [] as ((tabId: number, info: unknown) => void)[],
   /** Ответ вкладки на obs_scene_owner_ping: значение, "hang" или отказ канала. */
@@ -92,7 +95,7 @@ vi.mock("@core/env", () => ({
     },
     tabs: {
       onRemoved: { addListener: (fn: (typeof wiring.onRemoved)[number]) => wiring.onRemoved.push(fn) },
-      query: vi.fn(async () => []),
+      query: vi.fn(async () => wiring.otherRoom ? [{ id: OWNER, url: "https://polemicagame.com/game/1" }] : []),
       sendMessage: vi.fn(async () => undefined),
       update: vi.fn(async () => undefined),
     },
@@ -107,7 +110,11 @@ vi.mock("@core/messaging", () => ({
     wiring.onMessage.push(fn);
     return () => undefined;
   }),
-  sendToTab: vi.fn((tabId: number, msg: { type?: string }) => {
+  sendToTab: vi.fn((tabId: number, msg: { type?: string; release?: boolean }) => {
+    if (msg.type === "obs_scene_guard") {
+      wiring.guards.push(!!msg.release);
+      return Promise.resolve(wiring.guarded ? { guarded: true } : undefined);
+    }
     if (msg?.type !== "obs_scene_owner_ping") return Promise.resolve(undefined);
     wiring.pings.push(tabId);
     const answer = wiring.pingAnswer.get(tabId);
@@ -238,6 +245,9 @@ beforeEach(() => {
   wiring.pingAnswer.clear();
   wiring.pending.length = 0;
   wiring.pings.length = 0;
+  wiring.otherRoom = false;
+  wiring.guarded = false;
+  wiring.guards = [];
   settings.current = {
     extension_enabled: true,
     obs_enabled: true,
@@ -255,6 +265,18 @@ afterEach(() => {
 });
 
 describe("set_scene: background спрашивает владельца", () => {
+  test.each([false, true])("ручная смена ждёт скрытия во второй комнате: ответ=%s", async guarded => {
+    const obs = await bootConnected();
+    wiring.otherRoom = true;
+    wiring.guarded = guarded;
+    const result = setScene(ASKER, true);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(obs.scenes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await result).success).toBe(guarded);
+    expect(obs.scenes).toEqual(guarded ? ["Ночь"] : []);
+    expect(wiring.guards).toEqual(guarded ? [false, true] : [false]);
+  });
   test("запись протухла, владелец отвечает «веду» — опрошен, сцена не меняется", async () => {
     const obs = await bootConnected();
     store.data[OWNER_KEY] = stale();

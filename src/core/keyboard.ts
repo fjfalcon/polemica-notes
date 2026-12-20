@@ -90,6 +90,8 @@ class KeyboardRouter {
       this.observers.get(e.code) ??
       (isSiteRoleToggle(e) ? this.observers.get(SITE_ROLE_TOGGLE_CODE) : undefined);
     if (!b && !watchers) return;
+    // Закрытие редактора принадлежит его обработчику на document.
+    if (e.code === "Escape" && document.querySelector(".polemica-note-modal")) return;
 
     // Хоткеи привязаны к event.code (физической клавише) ради раскладко-независимости.
     // Обратная сторона: в русской раскладке KeyF — это «а», KeyD — «в», KeyE — «у».

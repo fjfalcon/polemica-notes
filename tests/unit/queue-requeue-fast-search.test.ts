@@ -24,7 +24,7 @@ vi.mock("@core/log", () => ({
 }));
 vi.mock("@core/toast", () => ({ showToast: vi.fn(), clearToasts: vi.fn() }));
 
-import { noteTrustedInput, queueRequeueFeature, setDirectRequeuePort } from "@content/features/queue-requeue";
+import { noteIntentClick, noteTrustedInput, queueRequeueFeature, setDirectRequeuePort } from "@content/features/queue-requeue";
 import { serializeMark } from "@content/features/requeue-pending";
 import { safeClick } from "@core/dom";
 import { log } from "@core/log";
@@ -463,6 +463,25 @@ describe("сервис поиска узнаёт о роспуске позже 
 });
 
  test("handoff подтверждённого direct-поиска восстанавливается без DOM-клика",()=>{ const resume=vi.fn();setDirectRequeuePort({prepare:vi.fn(),cancel:vi.fn(),start:()=>false,resume});freshBridge();sessionStorage.setItem("pn_direct_requeue_handoff",String(Date.now()));playButton();queueRequeueFeature.enable(ctx);expect(resume).toHaveBeenCalledTimes(1);expect(safeClick).not.toHaveBeenCalled(); });
+
+test("крестик сайта до восстановления окончательно отменяет повтор", () => {
+  const resume = vi.fn();
+  setDirectRequeuePort({ prepare: vi.fn(), cancel: vi.fn(), start: () => false, resume });
+  sessionStorage.setItem("pn_direct_requeue_handoff", String(Date.now()));
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  queueRequeueFeature.enable(ctx);
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  document.dispatchEvent(new Event("visibilitychange"));
+  vi.advanceTimersByTime(150);
+  document.body.innerHTML = '<button class="p-play__profile-game-search-close"><span>×</span></button>';
+  noteTrustedInput();
+  noteIntentClick(document.querySelector("span")!);
+  playButton();
+  vi.advanceTimersByTime(5000);
+  expect(sessionStorage.getItem("pn_direct_requeue_handoff")).toBeNull();
+  expect(resume).not.toHaveBeenCalled();
+  expect(safeClick).not.toHaveBeenCalled();
+});
 
 test("handoff в скрытой вкладке сохраняется до возвращения",()=>{
   const resume=vi.fn();setDirectRequeuePort({prepare:vi.fn(),cancel:vi.fn(),start:()=>false,resume});

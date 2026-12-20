@@ -58,7 +58,7 @@
  * Каждая ждущая ветка обязана планировать собственное пробуждение общим
  * decision-таймером; дедлайн эпизода — терминальный warn, а не молчание.
  */
-import { onDomChange, safeClick, isVisible } from "@core/dom";
+import { onDomChange, onDomChangeImmediate, safeClick, isVisible } from "@core/dom";
 import { SITE, TEXT, hasPhaseMarker, matchFinishedVisible } from "@core/selectors";
 import { gameRouteKey, isGameRoomPath, isSearchPath } from "@shared/routes";
 import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
@@ -191,6 +191,7 @@ const MARK_FAILURE_TEXT: Record<MarkFailure, string> = {
 
 let settings: Settings | null = null;
 let unsubscribe: (() => void) | null = null;
+let offInvitation: (() => void) | null = null;
 let visibilityListener: (() => void) | null = null;
 let trustedListener: ((e: Event) => void) | null = null;
 let messageUnsub: (() => void) | null = null;
@@ -346,6 +347,9 @@ function norm(text: string | null | undefined): string {
 }
 
 function resetEpisode(): void {
+  offInvitation?.();
+  offInvitation = null;
+  document.removeEventListener("click", observeQuitClick, true);
   episodeMode = "site";
   episodeAuto = false;
   modeAttempts = 0;
@@ -822,6 +826,14 @@ function syncButton(show: boolean): void {
 // ── страница поиска: машина ──
 
 /** Потребить мост (одноразово). Зовётся на входе на страницу поиска. */
+function observeQuitClick(e: Event): void {
+  // Любой клик, включая ручной, запускает тот же POST у сайта.
+  if (armed && e.target instanceof Element && e.target.closest(SITE.confirmQuitButton)) {
+    confirmSeen = true;
+    confirmAttempts = Math.max(1, confirmAttempts);
+  }
+}
+
 function consumePending(): void {
   let raw: string | null = null;
   try {
@@ -862,6 +874,15 @@ function consumePending(): void {
     return;
   }
   armed = true;
+  document.addEventListener("click", observeQuitClick, true);
+  // Vue может заменить карточку решающим блоком до обычного тика.
+  // Немедленное наблюдение только на время перехода и без чтения layout.
+  offInvitation = onDomChangeImmediate(() => {
+    if (armed && document.querySelector(SITE.profileAccept)) {
+      log.info(SCOPE, "появилось приглашение — передаём управление карточке игры");
+      resetEpisode();
+    }
+  });
   armedAt = Date.now();
   markIssuedAt = verdict.mark.issuedAt;
   // Добавочное поле читаем из сырого JSON без доверия: только буквальный true.
@@ -974,7 +995,12 @@ function searchTick(): void {
     return;
   }
 
-  // Успех: секундомер очереди — единственное надёжное «игрок в поиске».
+  // При быстром подборе приглашение заменяет секундомер за один рендер.
+  if (visibleEl(SITE.profileAccept)) {
+    log.info(SCOPE, "появилось приглашение — передаём управление карточке игры");
+    resetEpisode();
+    return;
+  }
   if (document.querySelector(SITE.searchInProgress)) {
     log.info(SCOPE, "поиск запущен: секундомер очереди подтверждён");
     resetEpisode();
@@ -1077,6 +1103,12 @@ function searchTick(): void {
   const confirmBtn = visibleEl(SITE.confirmQuitButton);
   if (confirmBtn) {
     confirmSeen = true;
+    // quitGame(true) держит эту же кнопку до ответа на POST. Повторный
+    // клик дублирует выход, поэтому ждём смены DOM или общего дедлайна.
+    if (confirmAttempts > 0) {
+      scheduleDecision(armedAt + deadlineMs - now + 250);
+      return;
+    }
     // Лоадер, виденный до модалки, к play-стадии отношения не имеет: счёт
     // «висит подряд» обязан идти заново, иначе транзиентные лоадеры разных
     // фаз складываются и вызывают преждевременный reload (ревью, раунд 3).
@@ -1372,7 +1404,9 @@ export const postgameSearchFeature: Feature = {
       return undefined;
     });
     trustedListener = (e: Event) => {
-      if (e.isTrusted) noteTrustedInput();
+      if (!e.isTrusted) return;
+      noteTrustedInput();
+      if (armed && e.target instanceof Element && e.target.closest(SITE.profileSearchClose)) resetEpisode();
     };
     document.addEventListener("pointerdown", trustedListener, true);
     document.addEventListener("keydown", trustedListener, true);

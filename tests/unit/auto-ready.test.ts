@@ -195,6 +195,20 @@ describe("бюджет: один клик на лобби (плюс одна п�
     expect(clicks()).toBe(2);
   });
 
+  test("ручная отмена подтверждённого автоклика до проверки остаётся в силе", () => {
+    pregame();
+    void autoReadyFeature.enable(ctx);
+    vi.advanceTimersByTime(CLICK_DELAY_MS + 50);
+    pass();
+    pregame({ active: true });
+    pass();
+    noteTrustedInput();
+    pregame();
+    vi.advanceTimersByTime(4000);
+    pass();
+    expect(clicks()).toBe(1);
+  });
+
   test("готовность встала — повторных кликов нет", () => {
     pregame();
     void autoReadyFeature.enable(ctx);

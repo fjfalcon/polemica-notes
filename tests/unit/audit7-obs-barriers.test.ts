@@ -3,6 +3,7 @@
 // Внешний аудит №7: B01 (D/V в кадре pre-day), B03 (повторный уход под V), H01 (застрявшая подпись при вкл).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const wire = vi.hoisted(() => ({
+  stallList: false, delay: 200,
   listeners: new Set<any>(), scene: "night", refuse: false, client: null as any,
   sent: [] as Array<{ scene: string; visible: boolean[]; at: number }>,
   visible: (() => [] as boolean[]),
@@ -61,6 +62,8 @@ async function barrier() {
   expect(wire.sent.filter(x => x.scene === "day")).toHaveLength(0);
 }
 beforeEach(() => {
+  wire.stallList = false;
+  wire.delay = 200;
   vi.useFakeTimers(); vi.setSystemTime(1_900_000_000_000);
   Object.assign(domObserver, { lastFlushAt: 0, lastSlowLog: 0 });
   settings = { ...defaults }; wire.scene = "night"; wire.refuse = false; wire.sent = []; wire.visible = visible; wire.client = null;
@@ -72,6 +75,28 @@ beforeEach(() => {
 afterEach(() => {
   window.dispatchEvent(new Event("blur")); autoStartFeature.disable(); obsPanelFeature.disable(); resetRolePinForTest();
   wire.client?.disconnect(); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.head.innerHTML = "";
+});
+
+test.each(["KeyD", "KeyV"])("смена из другого окна: %s не открывает стол до ответа OBS", async code => {
+  await boot();
+  const guard = { type: "obs_scene_guard", id: "other", sceneName: "day" };
+  const replies = await Promise.all([...wire.listeners].map(f => f({ ...guard, release: false })));
+  expect(replies).toContainEqual({ guarded: true });
+  expect(visible()).toEqual([false, false]);
+  await wait(10);
+  key(code);
+  await wait(20);
+  expect(visible()).toEqual([false, false]);
+  key(code, "keyup");
+  await wait(6500);
+  expect(visible()).toEqual([false, false]);
+  wire.scene = "day";
+  for (const f of wire.listeners) f({ ...guard, release: true });
+  await wait(6500);
+  expect(visible()).toEqual([false, false]);
+  key("KeyV");
+  expect(visible()).toEqual([true, true]);
+  key("KeyV", "keyup");
 });
 
 test.each(["KeyD", "KeyV"])("pre-day must remain hidden if %s starts during render wait", async code => {
@@ -116,6 +141,7 @@ async function realTransport() {
       if (msg.op === 1) queueMicrotask(() => this.receive(2, { negotiatedRpcVersion: 1 }));
       if (msg.op !== 6) return;
       const d = msg.d;
+      if (wire.stallList && ["GetSceneList", "SetCurrentProgramScene"].includes(d.requestType)) return;
       const changing = d.requestType === "SetCurrentProgramScene";
       if (changing) {
         wire.sent.push({ scene: d.requestData.sceneName, visible: visible(), at: Date.now() });
@@ -126,13 +152,59 @@ async function realTransport() {
         this.receive(7, { requestId: d.requestId, requestType: d.requestType, requestStatus: { result: true, code: 100 }, responseData:
           d.requestType === "GetSceneList" ? { scenes: [{ sceneName: "night" }, { sceneName: "day" }], currentProgramSceneName: wire.scene } : {} });
       };
-      if (changing) setTimeout(reply, 200); else queueMicrotask(reply);
+      if (changing) setTimeout(reply, wire.delay); else queueMicrotask(reply);
     }
-    close() { this.readyState = 3; }
+    close() {
+      this.readyState = 3;
+      if (wire.stallList) wire.scene = "day";
+    }
   }
   vi.stubGlobal("WebSocket", Socket);
   wire.client = new ObsClient(); await wire.client.connect("ws://localhost:4455"); await micro();
 }
+
+test.each([2000, 6500])("замена сокета на %d мс без списка сцен отзывает NIGHT", async elapsed => {
+  await realTransport();
+  autoStartFeature.enable(ctx());
+  await obsPanelFeature.enable(ctx());
+  await wait(elapsed);
+  expect(visible()).toEqual([elapsed === 6500, elapsed === 6500]);
+  wire.stallList = true;
+  await wire.client.connect("ws://localhost:4455");
+  await wait(12000);
+  expect(wire.scene).toBe("day");
+  expect(wire.client.getStatus().currentScene).toBeNull();
+  expect(visible()).toEqual([false, false]);
+});
+
+test.each([200, 16000])("ручной DAY: обе роли скрыты до команды и при задержке ACK на %d мс", async delay => {
+  document.body.insertAdjacentHTML("beforeend", '<div class="player desktop-version"></div>'.repeat(10));
+  settings.obs_floating_panel_enabled = true;
+  await realTransport();
+  await boot();
+  wire.delay = delay;
+  document.querySelector<HTMLElement>('.obs-scene-item[data-scene="day"]')!.click();
+  await wait(100);
+  expect(wire.scene).toBe("day");
+  expect(wire.sent.at(-1)?.visible).toEqual([false, false]);
+  expect(visible()).toEqual([false, false]);
+  await wait(14000);
+  expect(visible()).toEqual([false, false]);
+  await wait(2100);
+  expect(visible()).toEqual([false, false]);
+});
+
+test("SPA-уход со смонтированным столом: скрытие до DAY", async () => {
+  await realTransport();
+  await boot();
+  await wait(1490);
+  history.pushState(null, "", "/game-search");
+  document.body.appendChild(document.createElement("div"));
+  await wait(110);
+  expect(wire.scene).toBe("day");
+  expect(wire.sent.at(-1)?.visible).toEqual([false, false]);
+  expect(visible()).toEqual([false, false]);
+});
 
 test.each(["KeyD", "KeyV"])("REAL ObsClient pre-day %s input during wait is safe before any scene echo", async code => {
   await realTransport(); await boot(); await barrier(); await wait(10);

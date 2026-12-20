@@ -85,12 +85,21 @@ interface Entry {
 }
 
 let buffer: Entry[] = [];
+// В 10.12.2 V8 включал фрагмент импортируемого файла в сообщение SyntaxError.
+// Старые записи обезличиваем также при повторной загрузке и экспорте.
+function safeStoredEntry(entry: Entry): Entry {
+  if (entry?.s === "popup" && typeof entry.m === "string" && entry.m.startsWith("import failed")) {
+    return { ...entry, m: "import failed: invalid backup" };
+  }
+  return entry;
+}
 let persist = true;
 let consoleLevel: Level = resolveConsoleLevel("polemica:loglevel", "warn");
 /** Не из page-storage: см. resolveConsoleLevel. Меняется только кодом расширения. */
 let bufferLevel: Level = "info";
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let dirty = false;
+let bufferGeneration = 0;
 
 /**
  * Вырезать из строки то, что похоже на секреты, и обрезать по длине.
@@ -249,6 +258,20 @@ async function cleanupStaleContentLogs(): Promise<void> {
 // систематически терял хвост логов при закрытии.
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   window.addEventListener("pagehide", () => log.flushNow());
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    // В BFCache вкладка не получала reset. Единственный актуальный источник
+    // прежних записей после возврата — её ключ на диске (возможно, удалён).
+    if (health.failed || dirty) {
+      health.lost = true;
+      health.failed = true;
+      health.operation ||= "pagehide";
+    }
+    bufferGeneration++;
+    buffer = [];
+    primed = false;
+    priming = null;
+  });
 }
 
 /**
@@ -304,21 +327,32 @@ function reportStorageFailure(operation: string, e: unknown): void {
 }
 
 async function primeFromStorage(): Promise<void> {
+  const generation = bufferGeneration;
   await cleanupStaleContentLogs();
   try {
     const res = (await browser.storage.local.get(STORAGE_KEY)) as Record<string, unknown>;
+    if (generation !== bufferGeneration) return;
     const prev = res[STORAGE_KEY];
     if (Array.isArray(prev) && prev.length) {
-      buffer = [...(prev as Entry[]), ...buffer].slice(-CAP);
+      buffer = [...(prev as Entry[]).map(safeStoredEntry), ...buffer].slice(-CAP);
     }
   } catch (e) {
     reportStorageFailure("prime", e);
+    // Нельзя заменить непрочитанную историю одним хвостом.
+    return;
   }
   primed = true;
 }
 
-async function doFlush(): Promise<void> {
+let writing: Promise<void> = Promise.resolve();
+function doFlush(): Promise<void> {
+  if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
+  writing = writing.then(writeBuffer);
+  return writing;
+}
+
+async function writeBuffer(): Promise<void> {
   if (!dirty) return;
   // Гейт по persist и ЗДЕСЬ: ранний log.info("booted") успевал запланировать
   // флеш до того, как асинхронный setPersist(false) долетал из настроек, — и
@@ -332,10 +366,16 @@ async function doFlush(): Promise<void> {
   if (!primed) {
     priming ??= primeFromStorage();
     await priming;
+    if (!primed) {
+      priming = null;
+      return;
+    }
   }
+  if (!persist) return;
   dirty = false;
+  const generation = bufferGeneration;
   try {
-    await browser.storage.local.set({ [STORAGE_KEY]: buffer });
+    await browser.storage.local.set({ [STORAGE_KEY]: buffer.slice() });
     // Транзиентный сбой самоизлечим: dirty снят, но записи остались в буфере,
     // и этот успешный flush записал их целиком. Поэтому флаг снимаем — но
     // только если кольцо не проворачивалось (health.lost), иначе часть строк
@@ -343,6 +383,9 @@ async function doFlush(): Promise<void> {
     if (!health.lost) health.failed = false;
     health.failStreak = 0;
   } catch (e) {
+    // Пока запись была в полёте, pageshow мог уже отбросить её буфер.
+    // Повтор запишет только новый хвост и не восстановит старые строки.
+    if (generation !== bufferGeneration) health.lost = true;
     reportStorageFailure("flush", e);
     // Следующей строки может не быть (тихий контекст) — планируем повтор сами,
     // иначе хвост не доедет вообще. Но с откатом и потолком: см. MAX_FLUSH_RETRIES.
@@ -425,14 +468,31 @@ export const log = {
     persist = on;
   },
   /** Немедленно сбросить буфер в storage (например, перед закрытием вкладки). */
-  flushNow(): void {
-    if (flushTimer) {
-      clearTimeout(flushTimer);
-      flushTimer = null;
-    }
+  flushNow(): Promise<void> {
     // Не форсируем dirty: при persist=false record() ничего не планировал,
     // и pagehide не должен создавать ключ «в обход» выключенного логирования.
-    void doFlush();
+    return doFlush();
+  },
+  async syncBuffer(action: "flush" | "reset"): Promise<boolean> {
+    if (action === "flush") {
+      await doFlush();
+      return persist && !health.failed && !health.lost;
+    }
+    // Завершить в том числе чтение старого журнала при первом flush.
+    // Новый flush после сброса уже не должен подмешать старые строки с диска.
+    writing = writing.then(() => {
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = null;
+      dirty = false;
+      primed = true;
+      buffer = [];
+      health.failed = false;
+      health.lost = false;
+      health.operation = "";
+      health.failStreak = 0;
+    });
+    await writing;
+    return true;
   },
   /** Записи текущего контекста (в памяти). */
   getBuffer(): Entry[] {
@@ -446,7 +506,7 @@ export const log = {
     return !health.failed && !health.lost;
   },
   /** Собрать логи всех контекстов из storage.local, отсортировать по времени. */
-  async collectAll(): Promise<Entry[]> {
+  async collectAll(synced = true): Promise<Entry[]> {
     try {
       const all = (await browser.storage.local.get(null)) as Record<string, unknown>;
       const merged: Entry[] = [];
@@ -475,7 +535,7 @@ export const log = {
         // не Entry: без исключения его содержимое попадало в экспорт мусором
         // с «Invalid Date».
         if (k === LOG_KEYS_INDEX || k === HEALTH_KEY) continue;
-        if (k.startsWith(LOG_PREFIX) && Array.isArray(v)) merged.push(...(v as Entry[]));
+        if (k.startsWith(LOG_PREFIX) && Array.isArray(v)) merged.push(...(v as Entry[]).map(safeStoredEntry));
       }
       // Плюс несброшенные записи текущего контекста. Дедуп по содержимому:
       // сравнение по ссылке (includes) не отсеивало десериализованные копии,
@@ -484,6 +544,10 @@ export const log = {
       for (const e of buffer) {
         if (!seen.has(`${e.t}|${e.c}|${e.s}|${e.m}`)) merged.push(e);
       }
+      if (!synced && !health.failed) merged.push({
+        t: Date.now(), c: ENTRY_CTX, l: "error", s: "log",
+        m: "Журнал собран НЕ ПОЛНОСТЬЮ: не все вкладки и фон подтвердили сохранение.",
+      });
       return withCompletenessNote(merged.sort((a, b) => a.t - b.t));
     } catch (e) {
       // Сюда попадаем, когда прочитать чужие контексты не удалось: в файл
@@ -494,20 +558,15 @@ export const log = {
     }
   },
   /** Очистить логи всех контекстов. */
-  async clearAll(): Promise<void> {
-    buffer = [];
-    // Чистая история — чистое здоровье: отметка сбоя удаляется вместе с
-    // логами (ключ под тем же префиксом), снимаем и локальные флаги.
-    health.failed = false;
-    health.lost = false;
-    health.operation = "";
-    health.failStreak = 0;
+  async clearAll(): Promise<boolean> {
+    await log.syncBuffer("reset");
     try {
       const all = (await browser.storage.local.get(null)) as Record<string, unknown>;
       const keys = Object.keys(all).filter((k) => k.startsWith(LOG_PREFIX));
       if (keys.length) await browser.storage.local.remove(keys);
+      return true;
     } catch {
-      /* no-op */
+      return false;
     }
   },
   debug: (scope: string, ...a: unknown[]) => emit("debug", scope, a),

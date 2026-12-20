@@ -107,6 +107,20 @@ afterEach(() => {
 });
 
 describe("открытие", () => {
+  test("при двух записях форма показывает свежий текст и принимает защиту из другой вкладки", async () => {
+    const notes = {
+      "u:42": { text: "старый", timestamp: 1, nick: "Аня" },
+      Аня: { text: "свежий", timestamp: 2, alias: "прозвище" },
+    };
+    const { port, model } = makePort(notes, { maskCondemned: () => true });
+    await model.load();
+    showNoteModal(port, "Аня");
+    expect(textarea().value).toBe("свежий");
+    expect(modal().querySelector("input")!.value).toBe("прозвище");
+    model.adoptExternalNotes({ ...notes, Аня: { ...notes.Аня, aliasCondemned: true } });
+    expect(modal().querySelector("input")!.type).toBe("password");
+    expect(modal().textContent).not.toContain("прозвище");
+  });
   test("окно появляется, поле уже с текстом заметки", async () => {
     const { port, model } = makePort({ "u:42": { text: "льёт на первого", timestamp: 1 } });
     await model.load();
@@ -140,6 +154,58 @@ describe("открытие", () => {
 });
 
 describe("сохранение", () => {
+  const settle = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+  test("выбор рамки в старой форме сохраняет новый текст и защиту прозвища", async () => {
+    const { port, model } = makePort({ "u:42": { text: "было", timestamp: 1, alias: "ник" } });
+    await model.load();
+    showNoteModal(port, "Аня");
+    model.adoptExternalNotes({ "u:42": { text: "стало", timestamp: 2, alias: "ник", aliasCondemned: true } });
+    modal().querySelector<HTMLButtonElement>('button[data-css="#ef4444"]')!.click();
+    buttonByText("Сохранить")!.click();
+    await settle();
+    expect(h.saved["u:42"]).toMatchObject({ text: "стало", aliasCondemned: true, tag: "#ef4444" });
+    expect(model.keys.displayAlias("Аня", true)).toBe("");
+  });
+
+  test("поздний ID объединяет текст и маску ник-записи с цветом ID", async () => {
+    const { port, model } = makePort({
+      "u:42": { text: "", timestamp: 1, nick: "Старый", alias: "ник", nickColor: "#abcdef" },
+      Новый: { text: "важно", timestamp: 2, alias: "ник", aliasCondemned: true },
+    }, { maskCondemned: () => true });
+    await model.load();
+    showNoteModal(port, "Новый");
+    vi.spyOn(model.keys, "userId").mockReturnValue(42);
+    modal().querySelector<HTMLButtonElement>('button[data-css="#ef4444"]')!.click();
+    buttonByText("Сохранить")!.click();
+    await settle();
+    expect(h.saved["u:42"]).toMatchObject({ text: "важно", aliasCondemned: true, nickColor: "#abcdef" });
+    expect(modal().querySelector("input")!.type).toBe("password");
+  });
+
+  test("отказ при конфликте не открывает старое защищённое прозвище", async () => {
+    const { port, model } = makePort({
+      "u:42": { text: "старый", timestamp: 1, alias: "скрыт", aliasCondemned: true },
+    }, { maskCondemned: () => true });
+    await model.load();
+    showNoteModal(port, "Аня");
+    model.adoptExternalNotes({ "u:42": { text: "из соседней вкладки", alias: "открыт", timestamp: 2 } });
+    textarea().value = "местная правка";
+    buttonByText("Сохранить и закрыть")!.click();
+    await settle();
+    expect(h.saved).toEqual({});
+    expect(textarea().value).toBe("местная правка");
+    expect(modal().querySelector("input")!.type).toBe("password");
+  });
+
+  test("редактирование текста с CRLF из резервной копии", async () => {
+    const { port, model } = makePort({ "u:42": { text: "А\r\nБ", timestamp: 1 } });
+    await model.load();
+    showNoteModal(port, "Аня");
+    textarea().value += "В";
+    buttonByText("Сохранить")!.click();
+    await settle();
+    expect(h.saved["u:42"]).toMatchObject({ text: "А\nБВ" });
+  });
   test("«Сохранить» пишет заметку по ВЕЧНОМУ ключу игрока", async () => {
     // id резолвится (статистика знает игрока) — значит заметка обязана лечь
     // на u:-ключ: он переживает смену ника и не путает тёзок.

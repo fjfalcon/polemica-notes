@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 
 type Changes = Record<string, { newValue?: unknown; oldValue?: unknown }>;
 
@@ -26,7 +26,7 @@ const env = vi.hoisted(() => {
   const browser = {
     storage: {
       sync: area(stored, syncSet),
-      local: area({}, async () => undefined),
+      local: area({ obs_password: "тестовый" }, async () => undefined),
       onChanged: {
         addListener: vi.fn((fn: (changes: Changes, area: string) => void) => listeners.push(fn)),
         removeListener: vi.fn(),
@@ -56,7 +56,7 @@ vi.mock("@core/log", () => ({
 }));
 vi.mock("@core/errors", () => ({ installErrorCapture: vi.fn() }));
 vi.mock("@core/messaging", () => ({
-  sendRuntime: vi.fn(async () => undefined),
+  sendRuntime: vi.fn(async (msg: { type: string }) => msg.type === "obs_endpoint_set" ? { ok: true } : undefined),
   sendToActiveTab: vi.fn(async () => undefined),
   sendToActiveTabStrict: vi.fn(async () => undefined),
   broadcastToGameTabs: vi.fn(async () => undefined),
@@ -65,6 +65,7 @@ vi.mock("@core/messaging", () => ({
 vi.mock("@popup/player-search", () => ({ setupPlayerSearch: vi.fn() }));
 
 import { formatKeyCode } from "@core/keyboard";
+import { sendRuntime } from "@core/messaging";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const html = fs.readFileSync(path.join(ROOT, "src/static/popup.html"), "utf8");
@@ -87,13 +88,35 @@ const toggleAndSave = async (id: string): Promise<Record<string, unknown>> => {
   return env.syncSet.mock.calls[0][0];
 };
 
-describe("клавиша микрофона в попапе", () => {
-  test("чужое изменение не откатывается следующим сохранением", async () => {
+describe("сохранение изменений в попапе", () => {
+  beforeAll(async () => {
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     await import("@popup/index");
     document.dispatchEvent(new Event("DOMContentLoaded"));
     await flush();
+  });
 
+  test("смена порта не подтверждает пароль от предыдущего сервера", async () => {
+    const host = document.querySelector<HTMLInputElement>("#obs_host")!;
+    const password = document.querySelector<HTMLInputElement>("#obs_password")!;
+    expect(password.value).toBe("тестовый");
+    const messages = () => vi.mocked(sendRuntime).mock.calls
+      .map(([msg]) => msg).filter(msg => "type" in msg && msg.type === "obs_endpoint_set");
+    vi.mocked(sendRuntime).mockClear();
+    host.value = "ws://localhost:5566";
+    host.dispatchEvent(new Event("change"));
+    await flush();
+    expect(messages()).toEqual([{ type: "obs_endpoint_set", host: host.value }]);
+    await toggleAndSave("show_id");
+    expect(messages()).toHaveLength(1);
+    expect(password.value).toBe("тестовый");
+    password.value = "новый";
+    password.dispatchEvent(new Event("change"));
+    await flush();
+    expect(messages().at(-1)).toEqual({ type: "obs_endpoint_set", host: host.value, password: "новый" });
+  });
+
+  test("чужое изменение не откатывается следующим сохранением", async () => {
     const label = document.getElementById("mic_sync_hotkey_capture") as HTMLButtonElement;
     expect(label.textContent).toBe(formatKeyCode("KeyA"));
 

@@ -559,6 +559,14 @@ function sameNote(a: NoteRecord | string, b: NoteRecord | string): boolean {
   );
 }
 
+/** Проверяется в очереди записи до первой мутации, включая поглощение ников. */
+export function noteChanged(notes: NotesMap, op: { key: string; expected?: unknown }): boolean {
+  if (!Object.hasOwn(op, "expected")) return false;
+  const actual = Object.hasOwn(notes, op.key) ? notes[op.key] : undefined;
+  if (actual == null || op.expected == null) return (actual ?? null) !== (op.expected ?? null);
+  return !sameNote(actual, op.expected as NoteRecord | string);
+}
+
 export function mergeNotes(
   base: NotesMap,
   incoming: NotesMap,

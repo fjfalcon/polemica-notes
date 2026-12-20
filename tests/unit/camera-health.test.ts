@@ -408,6 +408,23 @@ describe("кнопка «Перезагрузить камеры»", () => {
     expect(button()!.disabled, "кнопка разблокирована").toBe(false);
   });
 
+  test.each(["речь", "нет значков", "потерян поток"])("проверяем сами потоки и речь перед пересозданием: %s", scenario => {
+    const video = room();
+    video.srcObject = stream({ muted: true, readyState: "live" });
+    cameraHealthFeature.enable(ctx({ stream_lost_icon_enabled: scenario !== "нет значков" }));
+    tickOnce();
+    const probe = armProbe();
+    button()!.click();
+    probe.ready();
+    probeReplies(true, "refresh");
+    if (scenario === "речь") document.querySelector(".center")!.innerHTML = '<div class="button">Завершите речь</div>';
+    if (scenario === "потерян поток") video.srcObject = null;
+    vi.advanceTimersByTime(3100);
+    expect(probe.sent.filter(m => m.source === MEDIA_CMD_SOURCE).map(m => m.action))
+      .toEqual(scenario === "речь" ? ["refresh"] : ["refresh", "reconnect"]);
+    expect(toasts).not.toContain("Видео обновлено");
+  });
+
   test("ЛЕСЕНКА: мягкого шага мало — эскалация в пересоздание", () => {
     const video = room();
     video.srcObject = stream({ muted: true, readyState: "live" });

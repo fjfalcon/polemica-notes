@@ -17,6 +17,7 @@ import {
   isSafeNoteKey,
   MAX_ALIAS,
   MAX_OWN_NOTE_TEXT,
+  mergeNickKeysIntoId,
   NOTES_VERSION,
   nickWithAlias,
   normalizeAlias,
@@ -59,10 +60,17 @@ export function showNoteModal(port: ModalPort, username: string): void {
   const masked = (): boolean => port.maskCondemned?.() === true;
   const titleFor = (alias: string | undefined, condemned: boolean): string =>
     `Заметка для игрока ${masked() && condemned ? username : nickWithAlias(username, alias)}`;
-  const opened = port.model.keys.get(username);
+  const resolvedNote = () => {
+    const id = port.model.keys.userId(username);
+    return (id === undefined ? undefined : mergeNickKeysIntoId(port.model.notes, username, id)?.record)
+      ?? port.model.keys.get(username);
+  };
+  const opened = resolvedNote();
+  const combined = typeof opened === "string" ? undefined : opened;
   const openedCondemned = !!opened && typeof opened !== "string" && opened.aliasCondemned === true;
   const title = document.createElement("h3");
-  title.textContent = titleFor(port.model.keys.alias(username), openedCondemned);
+  const openedAlias = combined ? normalizeAlias(combined.alias) ?? "" : port.model.keys.alias(username);
+  title.textContent = titleFor(openedAlias, openedCondemned);
   title.style.cssText = "margin: 0 0 15px 0; color: white; font-size: 16px;";
 
   // Прежние ники: заметка живёт на вечном id, а человек мог переименоваться
@@ -84,7 +92,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
   aliasInput.type = masked() && openedCondemned ? "password" : "text";
   aliasInput.maxLength = MAX_ALIAS;
   aliasInput.placeholder = username;
-  aliasInput.value = port.model.keys.alias(username);
+  aliasInput.value = openedAlias;
   aliasInput.autocomplete = "off";
   aliasInput.spellcheck = false;
   // «Осуждёнка»: свой ник не для эфира — на трансляции прячется (если в
@@ -121,7 +129,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
   // Потолок ввода = потолок хранения (ревью 27.08.2026): раньше поле
   // принимало сколько угодно, а координатор молча резал при записи.
   textarea.maxLength = MAX_OWN_NOTE_TEXT;
-  textarea.value = port.model.keys.text(username);
+  textarea.value = combined?.text ?? port.model.keys.text(username);
   textarea.style.cssText = `
     width: 100%;
     min-height: 100px;
@@ -136,10 +144,10 @@ export function showNoteModal(port: ModalPort, username: string): void {
   `;
 
   // ── выбор цветной метки и цвета ника (общая палитра) ──
-  let selectedTag = port.model.keys.tag(username);
+  let selectedTag = combined?.tag ?? port.model.keys.tag(username);
   // Цвет читаем сырым (мимо nick_colors_enabled): в диалоге видно и
   // редактируется то, что реально лежит в записи.
-  let selectedNickColor = port.model.keys.rawNickColor(username);
+  let selectedNickColor = combined?.nickColor ?? port.model.keys.rawNickColor(username);
 
   const mkLabel = (text: string): HTMLDivElement => {
     const label = document.createElement("div");
@@ -271,12 +279,14 @@ export function showNoteModal(port: ModalPort, username: string): void {
     },
   );
 
-  /** Перемаскировать окно по текущему эфиру и сохранённой пометке. */
+  let protectedInput = openedCondemned;
+  /** Пометка на диске могла уже относиться к другому прозвищу. */
   const applyMask = (): void => {
-    const rec = port.model.notes[port.model.keys.keyFor(username)];
+    const rec = resolvedNote();
     const condemned = !!rec && typeof rec !== "string" && rec.aliasCondemned === true;
-    const hide = masked() && condemned;
-    title.textContent = titleFor(rec && typeof rec !== "string" ? rec.alias : undefined, condemned);
+    if (condemned) protectedInput = true;
+    const hide = masked() && (condemned || protectedInput || condemnedBox.checked);
+    title.textContent = titleFor(rec && typeof rec !== "string" ? rec.alias : undefined, hide);
     if (hide && aliasInput.type !== "password") {
       aliasInput.type = "password";
       revealBtn.hidden = false;
@@ -285,10 +295,14 @@ export function showNoteModal(port: ModalPort, username: string): void {
       revealBtn.hidden = true;
     }
   };
+  condemnedBox.addEventListener("change", applyMask);
   const offStream = port.onStreamChange?.(applyMask) ?? null;
+  const offNotes = port.model.onNotesChanged(applyMask);
 
   // ── общие действия ──
   const close = () => {
+    offNotes();
+    condemnedBox.removeEventListener("change", applyMask);
     offStream?.();
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();
@@ -306,6 +320,11 @@ export function showNoteModal(port: ModalPort, username: string): void {
   // «виденным» — иначе повторные «Сохранить» в живущей модалке считали бы
   // собственную запись чужой (удаление/снятие метки молча не работали бы).
   let openedKey = port.model.keys.keyFor(username);
+  const form = () => ({
+    text: textarea.value.trim(), tag: selectedTag, color: selectedNickColor,
+    alias: normalizeAlias(aliasInput.value) ?? "", condemned: condemnedBox.checked,
+  });
+  let base = form();
 
   /** true — заметка записана; false — запись не удалась, окно закрывать нельзя. */
   const save = (): Promise<boolean> => port.model.enqueue(async (): Promise<boolean> => {
@@ -313,9 +332,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
       log.warn("player-notes", "unsafe username, note not saved", redactNick(username));
       return false;
     }
-    const value = textarea.value.trim();
-    const alias = normalizeAlias(aliasInput.value);
-    const condemned = alias && condemnedBox.checked ? (true as const) : undefined;
+    const draft = form();
     // Пишем по id-ключу, если статистика уже резолвила игрока: такая заметка
     // переживёт смену ника и не перепутает тёзок. Если id не резолвлен, но
     // модалка открылась на id-записи, найденной по нику (фолбэк noteKeyFor),
@@ -324,47 +341,57 @@ export function showNoteModal(port: ModalPort, username: string): void {
     const id = port.model.keys.userId(username);
     const key =
       id !== undefined ? idKey(id) : isIdKey(openedKey) ? openedKey : username;
-    // Снапшот ВСЕХ затрагиваемых ключей для отката (id + ник-варианты).
-    const touched = new Map<string, NoteRecord | string | undefined>();
-    touched.set(key, port.model.notes[key]);
-    const staleNickKeys = id !== undefined ? port.model.keys.nickKeys(username) : [];
-    for (const nk of staleNickKeys) touched.set(nk, port.model.notes[nk]);
+    const read = (k: string) => Object.hasOwn(port.model.notes, k) ? port.model.notes[k] : undefined;
+    const migration = id !== undefined ? mergeNickKeysIntoId(port.model.notes, username, id) : null;
+    const staleNickKeys = migration?.nickKeys ?? [];
 
-    const unseen = key !== openedKey ? port.model.notes[key] : undefined;
-    if (value || selectedTag || selectedNickColor || alias) {
-      // Метка/цвет/свой ник невидённой записи сохраняются, если пользователь свои не ставил.
-      const unseenTag = unseen && typeof unseen !== "string" ? unseen.tag : undefined;
-      const unseenColor = unseen && typeof unseen !== "string" ? unseen.nickColor : undefined;
-      const unseenAlias = unseen && typeof unseen !== "string" ? unseen.alias : undefined;
-      const unseenCondemned = unseen && typeof unseen !== "string" ? unseen.aliasCondemned : undefined;
-      port.model.notes[key] = {
-        text: value,
+    // Меняем только поля, которые игрок правил в этой форме. Свой ник и
+    // его маска — одно целое: нельзя снять защиту устаревшей галочкой.
+    const latest = migration?.record ?? read(key);
+    const rec = typeof latest === "string" ? { text: latest } as Partial<NoteRecord> : latest;
+    const fresh = {
+      text: (rec?.text ?? "").replace(/\r\n?/g, "\n").trim(), tag: rec?.tag ?? "", color: rec?.nickColor ?? "",
+      alias: normalizeAlias(rec?.alias) ?? "", condemned: rec?.aliasCondemned === true,
+    };
+    const aliasChanged = draft.alias !== base.alias || draft.condemned !== base.condemned;
+    const conflict = (["text", "tag", "color"] as const).some(k =>
+      draft[k] !== base[k] && fresh[k] !== base[k] && draft[k] !== fresh[k]);
+    if (conflict || (isIdKey(openedKey) && key !== openedKey) ||
+        (aliasChanged && (base.alias !== fresh.alias || base.condemned !== fresh.condemned) &&
+          (draft.alias !== fresh.alias || draft.condemned !== fresh.condemned))) {
+      applyMask();
+      port.toast("Заметка изменилась. Скопируйте правки и откройте её заново.", true);
+      return false;
+    }
+    const merged = {
+      text: draft.text !== base.text ? draft.text : fresh.text,
+      tag: draft.tag !== base.tag ? draft.tag : fresh.tag,
+      color: draft.color !== base.color ? draft.color : fresh.color,
+      alias: aliasChanged ? draft.alias : fresh.alias,
+      condemned: aliasChanged ? draft.condemned : fresh.condemned,
+    };
+    let record: NoteRecord | null = null;
+    if (merged.text || merged.tag || merged.color || merged.alias) {
+      record = {
+        text: draft.text === base.text ? rec?.text ?? "" : merged.text,
         timestamp: Date.now(),
         version: VERSION,
-        tag: selectedTag || unseenTag || undefined,
-        nickColor: selectedNickColor || unseenColor || undefined,
-        alias: alias || normalizeAlias(unseenAlias),
-        aliasCondemned: alias ? condemned : unseenAlias ? unseenCondemned : undefined,
+        tag: merged.tag || undefined,
+        nickColor: merged.color || undefined,
+        alias: merged.alias || undefined,
+        aliasCondemned: merged.alias && merged.condemned ? true : undefined,
         // nick обязателен у ЛЮБОЙ id-записи (в т.ч. при записи в openedKey
         // без резолвленного id) — по нему работает фолбэк-поиск.
-        ...(isIdKey(key) ? withNickHistory(port.model.notes[key], username) : {}),
+        ...(isIdKey(key) ? withNickHistory(latest, username) : {}),
       };
-    } else if (unseen === undefined) {
-      delete port.model.notes[key];
     }
-    // else: пустое сохранение удаляет только то, что пользователь ВИДЕЛ
-    // (ник-ключи ниже); невидённая u:-запись переживает.
-
-    // Запись по id-ключу поглощает легаси-ники этого игрока.
-    for (const nk of staleNickKeys) delete port.model.notes[nk];
-
-    if (!(await port.model.saveNotes([key, ...staleNickKeys]))) {
-      // Откатываем память под состояние хранилища, иначе интерфейс будет
-      // показывать заметку, которой на диске нет.
-      for (const [k, v] of touched) {
-        if (v === undefined) delete port.model.notes[k];
-        else port.model.notes[k] = v;
-      }
+    // Пока координатор решает, память принадлежит storage.onChanged.
+    // Откат оптимистичной записи мог отменить уже полученную защиту прозвища.
+    if (!(await port.model.commitOps([
+      { key, record, expected: read(key) ?? null },
+      ...staleNickKeys.map(k => ({ key: k, record: null, expected: read(k) ?? null })),
+    ]))) {
+      applyMask();
       return false;
     }
     // Обе плитки игрока (десктоп/мобайл) + открытый тултип в портале.
@@ -378,15 +405,37 @@ export function showNoteModal(port: ModalPort, username: string): void {
     port.refreshColors();
     // Поле и заголовок — по ТОМУ, что записано (свой ник «невидённой» записи
     // мог сохраниться): иначе повторное «Сохранить» стёрло бы его.
-    const savedRec = port.model.notes[key];
+    const savedRec = record;
     const savedAlias = savedRec && typeof savedRec !== "string" ? savedRec.alias ?? "" : "";
-    aliasInput.value = savedAlias;
-    condemnedBox.checked = !!savedRec && typeof savedRec !== "string" && savedRec.aliasCondemned === true;
-    title.textContent = titleFor(savedAlias, condemnedBox.checked);
+    const after = form();
+    const savedCondemned = !!savedRec && typeof savedRec !== "string" && savedRec.aliasCondemned === true;
+    const aliasEdited = after.alias !== draft.alias || after.condemned !== draft.condemned;
+    if (!aliasEdited) {
+      aliasInput.value = savedAlias;
+      condemnedBox.checked = savedCondemned;
+      protectedInput = savedCondemned;
+    }
+    if (after.text === draft.text && merged.text !== draft.text) textarea.value = merged.text;
+    if (after.tag === draft.tag) selectedTag = merged.tag;
+    if (after.color === draft.color) selectedNickColor = merged.color;
+    if (merged.tag !== draft.tag || merged.color !== draft.color) rebuildAll();
+    // Для полей с новым вводом база — именно то, поверх чего набирали.
+    base = {
+      text: after.text === draft.text ? merged.text : draft.text,
+      tag: after.tag === draft.tag ? merged.tag : draft.tag,
+      color: after.color === draft.color ? merged.color : draft.color,
+      alias: aliasEdited ? draft.alias : savedAlias,
+      condemned: aliasEdited ? draft.condemned : savedCondemned,
+    };
+    title.textContent = titleFor(savedAlias, savedCondemned);
     applyMask();
     // Сохранённый ключ теперь «виден» пользователю — следующие сохранения
     // в этой же модалке работают с ним как со своим.
     openedKey = key;
+    if ((Object.keys(draft) as (keyof typeof draft)[]).some(k => draft[k] !== after[k])) {
+      port.toast("Сохранена предыдущая правка. Сохраните новые изменения ещё раз.", true);
+      return false;
+    }
     return true;
   });
 

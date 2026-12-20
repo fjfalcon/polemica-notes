@@ -461,6 +461,16 @@ describe("полный и прежние виды: три тура матча 67
     }
   });
 
+  test("новая таблица уже в DOM к тику роутера: разбор появляется без лишней мутации", () => {
+    start();
+    fireGameData(match673463);
+    history.replaceState(null, "", "/match/598995");
+    buildSitePage(SCOPE_ATTR);
+    syncMatchStatsRoute("598995");
+    fireGameData(match598995);
+    expect(full()).toBeTruthy();
+  });
+
   test("смена настроек и маршрута не оставляет панель, таймеры или старый разбор", () => {
     start();
     fireGameData(match673463);

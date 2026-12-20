@@ -112,6 +112,53 @@ afterEach(() => {
 });
 
 describe("свой ник в «Заметках и цветах»", () => {
+  test("при переносе ника на ID и включении защиты открытый редактор скрывает прозвище", async () => {
+    const { port, model } = makePort({
+      Азарт: { text: "было", timestamp: 1, alias: "Жека" },
+    }, { maskCondemned: () => true });
+    await model.load();
+    openNickColorManager(port);
+    btn("Ник")!.click();
+    model.adoptExternalNotes({
+      "u:42": { text: "было", timestamp: 2, nick: "Азарт", alias: "Жека", aliasCondemned: true },
+    });
+    expect(win().textContent).not.toContain("Жека");
+    expect(win().querySelector<HTMLInputElement>("input[placeholder^='Свой ник']")!.type).toBe("password");
+  });
+
+  test("повторное сохранение после дописывания текста во время первого запроса", async () => {
+    const { port, model } = makePort({ Азарт: { text: "было", timestamp: 1 } });
+    await model.load();
+    openNickColorManager(port);
+    btn("Заметка")!.click();
+    const area = win().querySelector("textarea")!;
+    area.value = "первая";
+    btn("Сохранить")!.click();
+    area.value = "вторая";
+    await flush();
+    expect(h.saved.Азарт).toMatchObject({ text: "первая" });
+    btn("Сохранить")!.click();
+    await flush();
+    expect(h.saved.Азарт).toMatchObject({ text: "вторая" });
+  });
+  test.each(["Ник", "Заметка"])("устаревший редактор «%s» не снимает защиту и не затирает текст", async editor => {
+    const { port, model } = makePort({
+      "u:42": { text: "было", timestamp: 1, nick: "Азарт", alias: "Жека" },
+    }, { maskCondemned: () => true });
+    await model.load();
+    openNickColorManager(port);
+    btn(editor)!.click();
+    if (editor === "Заметка") win().querySelector("textarea")!.value = "моя правка";
+    model.adoptExternalNotes({
+      "u:42": { text: "стало", timestamp: 2, nick: "Азарт", alias: "Жека", aliasCondemned: true },
+    });
+    expect(win().textContent).not.toContain("Жека");
+    if (editor === "Ник") expect(win().querySelector<HTMLInputElement>("input[placeholder^='Свой ник']")!.type).toBe("password");
+    btn("Сохранить")!.click();
+    await flush();
+    expect(h.saved).toEqual({});
+    expect(model.notes["u:42"]).toMatchObject({ text: "стало", aliasCondemned: true });
+  });
   test("строка показывает «Ник (свой)», кнопка «Ник» открывает поле со своим ником", async () => {
     const { port, model } = makePort({ "u:42": { text: "Женя", timestamp: 1, nick: "Азарт", alias: "Жека" } });
     await model.load();

@@ -39,6 +39,7 @@ const timeouts = new Set<ReturnType<typeof setTimeout>>();
 const injectedStyles: HTMLStyleElement[] = [];
 const originalInlineStyles = new Map<HTMLElement, string | null>();
 let activeMatchId: string | null = null;
+let activeTable: HTMLElement | null = null;
 let previousRouteTable: WeakRef<HTMLElement> | null = null;
 let previousRouteTableHtml = "";
 let previousRouteMatchId: string | null = null;
@@ -211,9 +212,9 @@ function isRouteDomReady(): boolean {
   const header = document.querySelector<HTMLElement>(SITE.statsHeader);
   const table = document.querySelector<HTMLElement>(SITE.statsTable);
   if (!header || !table) return false;
-  return !(
-    table === previousRouteTable?.deref() && table.innerHTML === previousRouteTableHtml
-  );
+  if (table === previousRouteTable?.deref() && table.innerHTML === previousRouteTableHtml) return false;
+  if (activeMatchId === getMatchId()) activeTable = table;
+  return true;
 }
 
 // ───────────────────────── построение таблицы ─────────────────────────
@@ -1776,9 +1777,9 @@ function injectBaseStyles(): void {
 
 function stopMatchRoute(preserveSnapshot = true): void {
   const leavingMatchId = activeMatchId;
-  const leavingTable = activeMatchId
-    ? document.querySelector<HTMLElement>(SITE.statsTable)
-    : null;
+  // К моменту тика роутера Vue уже мог поставить таблицу следующего матча.
+  const leavingTable = activeTable;
+  activeTable = null;
   if (gameDataListener) {
     document.removeEventListener("gameDataParsed", gameDataListener);
     gameDataListener = null;
@@ -1809,7 +1810,9 @@ function stopMatchRoute(preserveSnapshot = true): void {
   pendingGameData = null;
   latestGameData = null;
   fullReviewState = null;
-  if (leavingMatchId && preserveSnapshot) {
+  // В промежуточный матч могли войти и выйти до появления его DOM.
+  // Тогда защита от ещё видимой предыдущей таблицы остаётся в силе.
+  if (leavingMatchId && leavingTable && preserveSnapshot) {
     clearPreviousRouteSnapshot();
     previousRouteMatchId = leavingMatchId;
     previousRouteTable = leavingTable ? new WeakRef(leavingTable) : null;
@@ -1837,6 +1840,7 @@ function startMatchRoute(matchId: string): void {
     clearPreviousRouteSnapshot();
   }
   activeMatchId = matchId;
+  if (!previousRouteTable) activeTable = document.querySelector<HTMLElement>(SITE.statsTable);
   log.debug(SCOPE, "Match page detected, initializing enhancer", matchId);
 
   injectBaseStyles();
@@ -1868,7 +1872,7 @@ function startMatchRoute(matchId: string): void {
   const readyStarted = Date.now();
   routeReadyInterval = trackInterval(
     setInterval(() => {
-      if (activeMatchId !== matchId) return;
+      if (activeMatchId !== matchId || getMatchId() !== matchId) return;
       if (!isRouteDomReady()) {
         if (Date.now() - readyStarted < 10_000) return;
         clearTrackedInterval(routeReadyInterval!);

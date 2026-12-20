@@ -25,6 +25,7 @@ import {
   loadNotes as loadNotesFromStore,
   MAX_NICK_HISTORY,
   normalizeAlias,
+  noteChanged,
   TAGS_KEY,
   NOTES_VERSION,
   saveCustomTags as saveCustomTagsToStore,
@@ -108,6 +109,12 @@ export class NotesModel {
    * внутривкладочная — устранена.
    */
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly noteListeners = new Set<() => void>();
+
+  onNotesChanged(listener: () => void): () => void {
+    this.noteListeners.add(listener);
+    return () => this.noteListeners.delete(listener);
+  }
 
   constructor(private readonly ctx: NotesModelContext) {
     this.keys = new NoteKeys({ notes: () => this.map, lookupId: (l) => this.ctx.lookupId(l) });
@@ -144,6 +151,7 @@ export class NotesModel {
     // не доказывает — её флаг снимает только приход палитры.
     this.notesHydrated = true;
     this.keys.reset();
+    for (const listener of this.noteListeners) listener();
   }
 
   /** Палитра пришла из другой вкладки. */
@@ -311,7 +319,7 @@ export class NotesModel {
    *
    * Возвращает false, если запись не удалась — интерфейс обязан это показать.
    */
-  async saveNotes(touchedKeys: string[]): Promise<boolean> {
+  async saveNotes(touchedKeys: string[], before?: Map<string, NoteRecord | string | undefined>): Promise<boolean> {
     if (!this.notesHydrated) return false;
     const ops: NoteOp[] = touchedKeys.map((key) => ({
       key,
@@ -320,6 +328,7 @@ export class NotesModel {
       // быть удалением, запись «возвращалась», а пользователь получал разом
       // «Сохранено ✓» и «сохранена не полностью» (adversarial 28.08.2026).
       record: (ownRecord(this.map, key) as unknown) ?? null,
+      ...(before?.has(key) ? { expected: before.get(key) ?? null } : {}),
     }));
     return await this.commitOps(ops);
   }
@@ -333,13 +342,19 @@ export class NotesModel {
    * Ленивая миграция ник -> id идёт через координатор, см. doMigrateToId.
    */
   async commitOps(ops: NoteOp[]): Promise<boolean> {
+    if (!this.notesHydrated) return false;
     if (!ops.length) return true;
+    const original = this.map;
     try {
       const res = await sendRuntime<NotesResultMsg>({ type: "notes_apply_ops", ops });
       if (res && typeof res.ok === "boolean") {
+        if (!res.ok && res.reason === "conflict") {
+          this.ctx.toast("Заметка изменилась в другой вкладке. Скопируйте правки и откройте её заново.", true);
+          return false;
+        }
         // Координатор возвращает свежую карту — подхватываем её целиком,
         // чтобы память вкладки сразу видела и чужие правки.
-        if (res.ok && res.notes) this.map = res.notes as NotesMap;
+        if (res.ok && res.notes && this.map === original) this.adoptExternalNotes(res.notes);
         // «Записалось» и «записалось ЦЕЛИКОМ» — разные утверждения: галочка
         // «Сохранено ✓» поверх обрезанного текста и была молчаливой потерей
         // (ревью 27.08.2026).
@@ -393,6 +408,10 @@ export class NotesModel {
     // без того, ради чего вызывался. Проверки ключа — ТЕ ЖЕ, что у
     // координатора: удаление по мягкому правилу, запись по строгому
     // (adversarial 28.08.2026: фолбэк не имел ни одной).
+    if (ops.some(op => noteChanged(raw, op))) {
+      this.ctx.toast("Заметка изменилась. Скопируйте правки и откройте её заново.", true);
+      return false;
+    }
     for (const op of ops) {
       if (op.record === null) {
         if (op.key !== "__proto__") delete raw[op.key];
@@ -410,7 +429,7 @@ export class NotesModel {
     );
     const ok = await saveNotesToStore(map);
     if (ok) {
-      this.map = map;
+      if (this.map === original) this.adoptExternalNotes(map);
       this.warnOnLossyWrite({ truncated, skipped });
     }
     return ok;
@@ -495,7 +514,9 @@ export class NotesModel {
         if (!color && !next.text && !next.tag && !next.alias) delete this.map[key];
         else this.map[key] = next;
       }
-      if (!(await this.saveNotes([key]))) {
+      const original = this.map;
+      if (!(await this.saveNotes([key], new Map([[key, prev]])))) {
+        if (original !== this.map) return false;
         // Откат памяти под состояние диска.
         if (prev === undefined) delete this.map[key];
         else this.map[key] = prev;
@@ -518,9 +539,14 @@ export class NotesModel {
    * Записать текст заметки по ключу (правка из менеджера). Пустой текст у
    * записи без цвета и метки удаляет её целиком — не копим пустышки.
    */
-  setNoteText(key: string, text: string, createNick?: string): Promise<boolean> {
+  setNoteText(key: string, text: string, createNick?: string, openedText?: string): Promise<boolean> {
     return this.enqueue(async (): Promise<boolean> => {
       const prev = ownRecord(this.map, key);
+      if (openedText !== undefined && (prev === undefined ||
+          (typeof prev === "string" ? prev : prev.text ?? "") !== openedText)) {
+        this.ctx.toast("Текст изменился. Скопируйте правки и откройте заметку заново.", true);
+        return false;
+      }
       if (prev === undefined) {
         // Записи нет: создаём только при явном намерении (добавление игрока
         // через форму). Иначе это гонка с удалением в другой вкладке —
@@ -533,7 +559,9 @@ export class NotesModel {
           version: VERSION,
           ...(isIdKey(key) ? { nick: createNick } : {}),
         };
-        if (!(await this.saveNotes([key]))) {
+        const original = this.map;
+        if (!(await this.saveNotes([key], new Map([[key, prev]])))) {
+          if (original !== this.map) return false;
           delete this.map[key];
           return false;
         }
@@ -547,7 +575,9 @@ export class NotesModel {
       if (!text && !next.tag && !next.nickColor && !next.alias) delete this.map[key];
       else this.map[key] = next;
 
-      if (!(await this.saveNotes([key]))) {
+      const original = this.map;
+      if (!(await this.saveNotes([key], new Map([[key, prev]])))) {
+        if (original !== this.map) return false;
         this.map[key] = prev; // откат памяти под состояние диска
         return false;
       }
@@ -562,9 +592,15 @@ export class NotesModel {
    * существующей записи — строки окна строятся из неё. Пустой свой ник у
    * записи без текста, цвета и метки удаляет её — не копим пустышки.
    */
-  setAlias(key: string, alias: string, condemned = false): Promise<boolean> {
+  setAlias(key: string, alias: string, condemned = false, opened?: {alias: string; condemned: boolean}): Promise<boolean> {
     return this.enqueue(async (): Promise<boolean> => {
       const prev = ownRecord(this.map, key);
+      if (opened && (prev === undefined ||
+          (typeof prev === "string" ? "" : prev.alias ?? "") !== opened.alias ||
+          (typeof prev !== "string" && prev.aliasCondemned === true) !== opened.condemned)) {
+        this.ctx.toast("Свой ник или его защита изменились. Откройте редактор заново.", true);
+        return false;
+      }
       // Записи нет — гонка с удалением в другой вкладке: не воскрешаем.
       if (prev === undefined) return true;
       const clean = normalizeAlias(alias);
@@ -580,7 +616,9 @@ export class NotesModel {
       if (!clean && !next.text && !next.tag && !next.nickColor) delete this.map[key];
       else this.map[key] = next;
 
-      if (!(await this.saveNotes([key]))) {
+      const original = this.map;
+      if (!(await this.saveNotes([key], new Map([[key, prev]])))) {
+        if (original !== this.map) return false;
         this.map[key] = prev; // откат памяти под состояние диска
         return false;
       }
@@ -592,12 +630,15 @@ export class NotesModel {
   }
 
   /** Удалить запись игрока целиком (и заметку, и цвет, и метку). */
-  deleteEntry(key: string): Promise<boolean> {
+  deleteEntry(key: string, opened?: NoteRecord | string): Promise<boolean> {
     return this.enqueue(async (): Promise<boolean> => {
+      if (opened !== undefined && noteChanged(this.map, {key, expected: opened})) return false;
       const prev = ownRecord(this.map, key);
       if (prev === undefined) return true;
       delete this.map[key];
-      if (!(await this.saveNotes([key]))) {
+      const original = this.map;
+      if (!(await this.saveNotes([key], new Map([[key, prev]])))) {
+        if (original !== this.map) return false;
         this.map[key] = prev;
         return false;
       }

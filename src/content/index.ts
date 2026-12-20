@@ -211,7 +211,7 @@ function setupUrlRouter(extensionEnabledAtBoot: boolean): void {
 
 // Диагностика: перехват ошибок + гейт персиста логов по настройке.
 installErrorCapture("content");
-void getSetting("debug_logging_enabled").then((on) => log.setPersist(on));
+const loggingReady = getSetting("debug_logging_enabled").then((on) => log.setPersist(on));
 onSettingsChanged((patch) => {
   if ("debug_logging_enabled" in patch) log.setPersist(patch.debug_logging_enabled === true);
 });
@@ -328,6 +328,7 @@ onMessage((msg) => {
     return Promise.resolve({ inRoom: isGameRoomPath(location.pathname) });
   }
   // Снимок состояния вкладки для диагностики (попап, экспорт лога).
+  if ("type" in msg && msg.type === "log_buffers") return loggingReady.then(() => log.syncBuffer(msg.action));
   if ("type" in msg && msg.type === "diag_state") {
     return Promise.resolve({ path: location.pathname, active: manager.activeIds() });
   }

@@ -274,7 +274,8 @@ describe("QP-T: транскрипт протокола разведки", () =>
   });
 
   test("подтверждение выхода не пришло — через STOP_CONFIRM_MS рвём сокет", async () => {
-    const promise = peekOnce(CREDS, "standard");
+    const confirmed = vi.fn();
+    const promise = peekOnce(CREDS, "standard", confirmed);
     const ws = socket();
     driveToSearchStarted(ws);
     serverEvent(ws, "on_start_game_search", { success: true });
@@ -289,6 +290,7 @@ describe("QP-T: транскрипт протокола разведки", () =>
     expect(ws.closeCalls).toBeGreaterThan(0);
     // Состояние очередей уже получено — результат отдаём.
     await expect(promise).resolves.toEqual(QUEUES);
+    expect(confirmed).not.toHaveBeenCalled();
   });
 
   test("тишина после handshake — HARD_TIMEOUT_MS и диагностируемый отказ", async () => {

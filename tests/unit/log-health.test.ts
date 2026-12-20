@@ -44,6 +44,31 @@ beforeEach(async () => {
 });
 
 describe("здоровье журнала (LOG-1)", () => {
+  test("ошибка импорта старой версии не раскрывает фрагмент файла при экспорте", async () => {
+    store.data["polemica:logs:popup"] = [
+      { t: 1, c: "popup", s: "popup", l: "error", m: "import failed SyntaxError: PRIVATE987" },
+    ];
+    const entries = await log.collectAll(false);
+    expect(JSON.stringify(entries)).not.toContain("PRIVATE987");
+    expect(entries.some(e => e.m.includes("НЕ ПОЛНОСТЬЮ"))).toBe(true);
+  });
+  test("запрос попапа дожидается записи, сброс убирает старые строки перед новым flush", async () => {
+    log.info("test", "первое событие");
+    expect(await log.syncBuffer("flush")).toBe(true);
+    expect(JSON.stringify(store.data)).toContain("первое событие");
+    await log.syncBuffer("reset");
+    log.info("test", "следующее событие");
+    await log.syncBuffer("flush");
+    expect(JSON.stringify(store.data)).not.toContain("первое событие");
+    expect(JSON.stringify(store.data)).toContain("следующее событие");
+  });
+
+  test("отказ удаления не подтверждает очистку", async () => {
+    const { browser } = await import("@core/env");
+    store.data["polemica:logs:bg"] = [];
+    vi.mocked(browser.storage.local.remove).mockRejectedValueOnce(new Error("quota"));
+    expect(await log.clearAll()).toBe(false);
+  });
   test("исправный журнал объявляется полным", async () => {
     log.info("test", "строка");
     log.flushNow();

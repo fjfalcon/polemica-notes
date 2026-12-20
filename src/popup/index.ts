@@ -63,7 +63,6 @@ import {
   MAX_OWN_NOTE_TEXT,
   mergeNotes,
   isSafeTag,
-  TAGS_KEY,
   MAX_IMPORT_ENTRIES,
 } from "@core/notes-store";
 import { classifyMergeResponse, runCoordinatorImport, runImportFallback } from "./import-fallback";
@@ -92,6 +91,9 @@ const OPERATIONAL_KEYS = [
   "auto_ready_enabled",
   "requeue_after_lobby_fail_enabled",
   "postgame_requeue_enabled",
+  "postgame_auto_at_nine",
+  "postgame_skip_confirm_enabled",
+  "mic_sync_enabled",
   "queue_peek_enabled",
   "queue_peek_auto",
   "obs_enabled",
@@ -118,6 +120,9 @@ const OPERATIONAL_LABELS: Record<string, string> = {
   auto_accept_enabled: "автопринятие игры",
   requeue_after_lobby_fail_enabled: "автовозврат в поиск после развала лобби",
   postgame_requeue_enabled: "кнопка «В поиск» после игры (выход из игры и клик «Играть»)",
+  postgame_auto_at_nine: "автоматически встать в очередь при девяти игроках",
+  postgame_skip_confirm_enabled: "автоматически подтверждать выход из лобби",
+  mic_sync_enabled: "синхронизация микрофона игры с OBS",
   queue_peek_enabled: "заход в очередь для просмотра, кто в поиске",
   queue_peek_auto: "автоматический заход в очередь",
   obs_enabled: "подключение к OBS",
@@ -145,6 +150,7 @@ import {
 import type {
   Settings,
   NotesResultMsg,
+  NotesTagsResultMsg,
   NoteFrameWidth,
   ObsScene,
   ObsEventMsg,
@@ -199,6 +205,30 @@ document.addEventListener("DOMContentLoaded", () => {
    * OBS, состояние вкладок сайта. Каждая секция падает поодиночке — снимок
    * не имеет права сломать экспорт лога.
    */
+  const bounded = async <T>(task: Promise<T>): Promise<T | undefined> => {
+    let timer: number | undefined;
+    try {
+      return await Promise.race([
+        task.catch(() => undefined),
+        new Promise<undefined>(resolve => { timer = window.setTimeout(resolve, 1500); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const syncLogs = async (action: "flush" | "reset"): Promise<boolean> => {
+    const msg = { type: "log_buffers", action } as const;
+    try {
+      const tabs = await browser.tabs.query({ url: "*://*.polemicagame.com/*" });
+      const replies = await Promise.all([
+        bounded(sendRuntime<boolean>(msg)),
+        ...tabs.map(t => t.id == null ? false : bounded(browser.tabs.sendMessage(t.id, msg))),
+      ]);
+      return replies.every(reply => reply === true);
+    } catch {
+      return false;
+    }
+  };
   const collectDiagSnapshot = async (): Promise<string> => {
     const parts: string[] = [];
     try {
@@ -233,7 +263,7 @@ document.addEventListener("DOMContentLoaded", () => {
         tabs.map(async (t) => {
           if (t.id == null) return null;
           try {
-            const r = (await browser.tabs.sendMessage(t.id, { type: "diag_state" })) as {
+            const r = (await bounded(browser.tabs.sendMessage(t.id, { type: "diag_state" }))) as {
               path?: string;
               active?: string[];
             } | null;
@@ -251,8 +281,9 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   $("download_logs")?.addEventListener("click", async () => {
-    const entries = await log.collectAll();
-    const complete = log.isComplete();
+    const synced = await syncLogs("flush");
+    const entries = await log.collectAll(synced);
+    const complete = synced && log.isComplete();
     const snapshot = await collectDiagSnapshot();
     const head = [
       `Polemica Notes ${browser.runtime.getManifest().version}`,
@@ -261,7 +292,7 @@ document.addEventListener("DOMContentLoaded", () => {
       `entries: ${entries.length}`,
       // Шапка должна отвечать на вопрос «можно ли верить этому файлу» до того,
       // как по нему начнут делать выводы (аудит наблюдаемости, LOG-1).
-      `complete: ${complete ? "yes" : "NO — часть записей потеряна, storage.local отказал"}`,
+      `complete: ${complete ? "yes" : "NO — не все контексты подтвердили сохранение журнала"}`,
       "",
       snapshot,
     ].join("\n");
@@ -279,16 +310,17 @@ document.addEventListener("DOMContentLoaded", () => {
       showPopupToast(`Логов: ${entries.length}`);
     } else {
       showPopupToast(
-        `Логов: ${entries.length}. Журнал НЕПОЛНЫЙ — хранилище браузера отказало, ` +
-          "часть записей потеряна",
+        `Логов: ${entries.length}. Журнал НЕПОЛНЫЙ — часть записей могла не сохраниться`,
         "error",
         8000,
       );
     }
   });
   $("clear_logs")?.addEventListener("click", async () => {
-    await log.clearAll();
-    showPopupToast("Логи очищены");
+    const synced = await syncLogs("reset");
+    const cleared = await log.clearAll();
+    if (synced && cleared) showPopupToast("Логи очищены");
+    else showPopupToast("Не удалось подтвердить полную очистку логов", "error");
   });
 
   // ─────────────── Полный лог общения с сервером: скачать / очистить ───────────────
@@ -1045,13 +1077,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Палитра и мьюты (см. экспорт): восстанавливаем объединением, чтобы
         // импорт не стирал то, что уже есть у пользователя.
-        const applyExtras = async (): Promise<{
-          marksTruncated: boolean;
-          listsTruncated: number;
-          failed: boolean;
-        }> => {
+        const applyExtras = async (): Promise<string> => {
           let marksTruncated = false;
           let listsTruncated = 0;
+          let warning = "";
           const tags = Array.isArray(data?.customTags)
             ? (data.customTags as unknown[]).filter(isSafeTag)
             : [];
@@ -1072,20 +1101,19 @@ document.addEventListener("DOMContentLoaded", () => {
             : [];
           const hasMarks =
             !!data?.roleMarks && typeof data.roleMarks === "object" && !Array.isArray(data.roleMarks);
-          if (!tags.length && !muted.length && !hiddenCams.length && !hasMarks)
-            return { marksTruncated, listsTruncated, failed: false };
+          if (tags.length) {
+            const result = await sendRuntime<NotesTagsResultMsg>({ type: "notes_tag_ops", add: tags });
+            if (!result?.ok) warning += " — палитра не сохранена";
+            else if (result.dropped) warning += ` — цветов не сохранено: ${result.dropped}`;
+          }
+          if (!muted.length && !hiddenCams.length && !hasMarks) return warning;
           try {
             const cur = (await browser.storage.local.get({
-              [TAGS_KEY]: [],
               pn_muted_players: [],
               pn_hidden_players: [],
               roleMarks: {},
             })) as Record<string, unknown>;
             const patch: Record<string, unknown> = {};
-            if (tags.length) {
-              const curTags = Array.isArray(cur[TAGS_KEY]) ? (cur[TAGS_KEY] as string[]) : [];
-              patch[TAGS_KEY] = [...new Set([...curTags, ...tags])].slice(0, 100);
-            }
             // Существующие списки — тоже к lowercase: на диске мог остаться
             // «MixedNick» от старых импортов, и сырое слияние плодило дубли
             // в двух регистрах (adversarial 29.08.2026, F5). Потолок — вслух:
@@ -1173,25 +1201,21 @@ document.addEventListener("DOMContentLoaded", () => {
             log.error(SCOPE, "extras import failed", e);
             // Тост обязан сказать правду: палитра/мьюты/метки не сохранены
             // (ревью 27.08.2026 — раньше провал был виден только в логе).
-            return { marksTruncated, listsTruncated, failed: true };
+            return warning + " — мьюты/скрытия/метки НЕ сохранены";
           }
-          return { marksTruncated, listsTruncated, failed: false };
+          if (marksTruncated) warning += " (часть меток ролей не поместилась в потолок 50 игр)";
+          if (listsTruncated) warning += ` (мьюты/скрытия сверх потолка 1000 не сохранены: ${listsTruncated})`;
+          return warning;
         };
 
         if (Object.keys(incoming).length === 0) {
           const restoredSettings = await applySettings();
-          const extras = await applyExtras();
-          const cut =
-            (extras.marksTruncated ? " (часть меток ролей не поместилась в потолок 50 игр)" : "") +
-            (extras.listsTruncated
-              ? ` (мьюты/скрытия сверх потолка 1000 не сохранены: ${extras.listsTruncated})`
-              : "") +
-            (extras.failed ? " — палитра/мьюты/метки НЕ сохранены" : "");
+          const cut = await applyExtras();
           showPopupToast(
             restoredSettings
               ? `Восстановлено настроек: ${restoredSettings}. Заметок в файле нет${cut}`
-              : "В файле нет заметок",
-            restoredSettings ? "success" : "error",
+              : `В файле нет заметок${cut}`,
+            restoredSettings && !cut ? "success" : "error",
           );
           return;
         }
@@ -1214,7 +1238,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const { added, replaced } = preview;
         if (!added && !replaced) {
           const onlyExtras = await applySettings();
-          await applyExtras();
+          const extras = await applyExtras();
           // Даже когда «всё уже есть», обрезка/пропуск записей обязаны быть
           // видны: молчаливая потеря — тот же класс (adversarial 27.08, №10).
           const quietLoss =
@@ -1223,8 +1247,8 @@ document.addEventListener("DOMContentLoaded", () => {
           showPopupToast(
             (onlyExtras
               ? `Все заметки из файла уже есть; настроек: ${onlyExtras}`
-              : "Все заметки из файла уже есть") + quietLoss,
-            quietLoss ? "error" : undefined,
+              : "Все заметки из файла уже есть") + quietLoss + extras,
+            quietLoss || extras ? "error" : undefined,
           );
           return;
         }
@@ -1342,17 +1366,15 @@ document.addEventListener("DOMContentLoaded", () => {
           (truncatedFinal > 0 ? ` — ВНИМАНИЕ: ${truncatedFinal} заметок обрезано по длине` : "") +
           // Выброшенная запись хуже обрезанной — о ней тоже говорим (№11).
           (skippedFinal > 0 ? ` — пропущено негодных записей: ${skippedFinal}` : "");
-        const cutMain =
-          (extras.marksTruncated ? " (часть меток ролей не поместилась в потолок 50 игр)" : "") +
-          (extras.failed ? " — палитра/мьюты/метки НЕ сохранены" : "");
         showPopupToast(
           (restoredSettings ? `${notesMsg}; настроек: ${restoredSettings}` : notesMsg) +
             cutNotes +
-            cutMain,
-          extras.failed || truncatedFinal > 0 || skippedFinal > 0 ? "error" : undefined,
+            extras,
+          extras || truncatedFinal > 0 || skippedFinal > 0 ? "error" : undefined,
         );
       } catch (e) {
-        log.error(SCOPE, "import failed", e);
+        // Сообщение JSON.parse в V8 содержит фрагмент файла с заметками.
+        log.error(SCOPE, "import failed", e instanceof SyntaxError ? "invalid JSON" : "invalid backup");
         showPopupToast("Не удалось импортировать файл", "error");
       } finally {
         importFile.value = "";
@@ -2194,18 +2216,15 @@ document.addEventListener("DOMContentLoaded", () => {
     // обновление при reject (квота sync) навсегда прятало настройку от диффа.
     const prevKnown = lastKnown;
 
-    // setSettings сам разложит obs_password в storage.local.
-    // Пара «адрес+пароль» OBS — ОДНОЙ транзакцией фону (ревью 27.08.2026):
-    // они лежат в разных областях, storage-события приходят порознь, и фон
-    // успевал подключиться к новому серверу со старым паролем. Сообщение
-    // несёт обе части; storage остаётся источником правды для синка и UI.
+    // Смена адреса сама по себе не подтверждает старый локальный пароль.
+    // Подтверждение — новый ввод или явное «Подключиться».
     const endpointTouched = "obs_host" in patch || "obs_password" in patch;
     // Пару «адрес+пароль» пишет ФОН одной транзакцией (ревью 27.08.2026):
     // параллельные sync/local-записи попапа давали частичное состояние —
     // адрес новый, пароль старый — и storage-события успевали это применить.
     const endpointPatch = {
       host: String(settings.obs_host ?? ""),
-      password: String(settings.obs_password ?? ""),
+      ...("obs_password" in patch ? { password: String(settings.obs_password ?? "") } : {}),
     };
     delete (patch as Record<string, unknown>).obs_host;
     delete (patch as Record<string, unknown>).obs_password;
@@ -2229,7 +2248,8 @@ document.addEventListener("DOMContentLoaded", () => {
             // дальше по НЕзаписанному намерению (ревью 27.08.2026).
             throw new Error("obs endpoint transaction failed");
           } else {
-            lastKnown = { ...lastKnown, obs_host: endpointPatch.host, obs_password: endpointPatch.password };
+            lastKnown = { ...lastKnown, obs_host: endpointPatch.host,
+              ...(endpointPatch.password !== undefined ? { obs_password: endpointPatch.password } : {}) };
           }
         }
         // Живое обновление фич в content (FeatureManager также реагирует на storage).
@@ -2975,7 +2995,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (needs) {
       updateOBSStatus("Нужен пароль для нового адреса", false);
       showPopupToast(
-        "Адрес OBS изменился — введите пароль для нового сервера и нажмите «Подключиться»",
+        "Проверьте адрес OBS и пароль для этого сервера, затем нажмите «Подключиться»",
         "error",
         8000,
       );

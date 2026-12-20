@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 const store = vi.hoisted(() => ({ data: {} as Record<string, unknown> }));
 const settings = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const wiring = vi.hoisted(() => ({
+  updated: null as null | ((id: number, change: {url: string}) => void),
   onMessage: [] as ((msg: unknown, sender: unknown) => unknown)[],
   onAlarm: [] as ((a: { name: string; scheduledTime: number }) => void)[],
   /** Вкладки сайта и их ответ на probe «ты в комнате?». */
@@ -65,6 +66,7 @@ vi.mock("@core/env", () => ({
       sendMessage: vi.fn(async () => undefined),
     },
     tabs: {
+      onUpdated: { addListener: (fn: typeof wiring.updated) => { wiring.updated = fn; } },
       onRemoved: { addListener: vi.fn() },
       query: vi.fn(async (q: { url?: string }) =>
         q.url === "*://*.polemicagame.com/*" || q.url === "*://*.polemicagame.com/game*"
@@ -338,6 +340,54 @@ afterEach(() => {
 });
 
 describe("автозапись игр", () => {
+  test.each(["record_stop", "навигация"])("замена записи на ручную при двух комнатах: %s", async path => {
+    const obs = await bootConnected();
+    await command("record_start");
+    vi.useFakeTimers();
+    try {
+      wiring.siteTabs = [{ id: 8, hang: true }, { id: 9, inRoom: true }];
+      if (path === "record_stop") void command("record_stop", undefined, 5);
+      else wiring.updated!(5, { url: "https://polemicagame.com/game-search" });
+      await vi.advanceTimersByTimeAsync(100);
+      obs.recordStopped();
+      obs.recording = true;
+      obs.recordStartedAt = Date.now();
+      await vi.advanceTimersByTimeAsync(1800);
+      wiring.siteTabs = [];
+      await command("record_stop", undefined, 9);
+      expect(obs.requests).not.toContain("StopRecord");
+      expect(obs.recording).toBe(true);
+      expect(store.data.obs_auto_record_started).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+  test("полная навигация через поиск разделяет записи, F5 в комнате сохраняет файл", async () => {
+    const obs = await bootConnected();
+    await command("record_start");
+    wiring.updated!(5, { url: "https://polemicagame.com/game/1" });
+    await flush();
+    expect(obs.recording).toBe(true);
+    wiring.updated!(5, { url: "https://polemicagame.com/game-search" });
+    await command("record_start");
+    expect(obs.requests.filter(x => x === "StartRecord" || x === "StopRecord"))
+      .toEqual(["StartRecord", "StopRecord", "StartRecord"]);
+  });
+
+  test("ручная запись во время ожидания вкладки не останавливается", async () => {
+    const obs = await bootConnected();
+    await command("record_start");
+    vi.useFakeTimers();
+    try {
+      wiring.siteTabs = [{ id: 8, hang: true }];
+      const stopping = command("record_stop");
+      await vi.advanceTimersByTimeAsync(100);
+      obs.recordStopped();
+      obs.recording = true;
+      obs.recordStartedAt = Date.now();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await stopping).data?.stopped).not.toBe(true);
+      expect(obs.requests).not.toContain("StopRecord");
+    } finally { vi.useRealTimers(); }
+  });
   test("старт при простое: запись пошла и помечена НАШЕЙ", async () => {
     const obs = await bootConnected();
     const res = await command("record_start");
@@ -577,6 +627,72 @@ describe("запись остановлена не нами", () => {
 });
 
 describe("свой StopRecord и его событие", () => {
+  test.each(["эхо", "ручная замена"])("%s во время GetRecordStatus: сверяем новый вывод", async kind => {
+    const obs = await bootConnected();
+    vi.useFakeTimers();
+    try {
+      await command("record_start");
+      await command("record_stop");
+      await command("record_start");
+      const receive = obs.onmessage!;
+      let statuses = 0;
+      obs.onmessage = event => {
+        const msg = JSON.parse(event.data);
+        if (msg.op === 7 && msg.d.responseData?.outputActive && ++statuses === 2) {
+          setTimeout(() => receive(event), 20);
+        } else receive(event);
+      };
+      wiring.siteTabs = [{ id: 9, inRoom: true }];
+      await vi.advanceTimersByTimeAsync(200);
+      wiring.updated!(5, { url: "https://polemicagame.com/game-search" });
+      await vi.advanceTimersByTimeAsync(5);
+      expect(statuses).toBe(2);
+      obs.emitStopped();
+      if (kind === "ручная замена") obs.recordStartedAt = Date.now();
+      await vi.advanceTimersByTimeAsync(60_000);
+      wiring.siteTabs = [];
+      const end = await command("record_stop", undefined, 9);
+      if (kind === "эхо") expect(end.data?.stopped).toBe(true);
+      else expect(end.data?.ignored).toBe("not_ours");
+      expect(obs.recording).toBe(kind === "ручная замена");
+    } finally { vi.useRealTimers(); }
+  });
+
+  test.each([0, 200, 1300])("эхо предыдущего файла через %d мс во время опроса комнат", async delay => {
+    const obs = await bootConnected();
+    vi.useFakeTimers();
+    try {
+      await command("record_start");
+      await command("record_stop");
+      await command("record_start");
+      wiring.siteTabs = [{ id: 8, hang: true }, { id: 9, inRoom: true }];
+      wiring.updated!(5, { url: "https://polemicagame.com/game-search" });
+      await vi.advanceTimersByTimeAsync(delay);
+      obs.emitStopped();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(store.data.obs_auto_record_started).toEqual(OURS);
+      wiring.siteTabs = [];
+      expect((await command("record_stop")).data?.stopped).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("потерянное эхо прошлого файла не прикрывает ручную замену следующего", async () => {
+    const obs = await bootConnected();
+    vi.useFakeTimers();
+    try {
+      await command("record_start");
+      await command("record_stop");
+      await vi.advanceTimersByTimeAsync(300);
+      await command("record_start");
+      await vi.advanceTimersByTimeAsync(500);
+      obs.recordStopped();
+      obs.recording = true;
+      obs.recordStartedAt = Date.now();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect((await command("record_stop")).data?.ignored).toBe("not_ours");
+      expect(obs.recording).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
   test.each(["before", "after"] as const)("событие %s ответа — не ручная остановка", async (when) => {
     const obs = await bootConnected();
     await command("record_start");
@@ -812,16 +928,16 @@ describe("владение после смены соединения", () => {
 describe("сверка длительности всегда, и в том же соединении (ревью раунд 2)", () => {
   type Mark = { startedAt: number; session: string };
 
-  test("стример остановил нашу и сразу начал свою, пока событие остановки ждёт очереди: её не трогаем", async () => {
+  test.each([0, 60_000])("мгновенная замена автозаписи длительностью %d мс ручной отзывает метку", async elapsed => {
     const obs = await bootConnected();
     await command("record_start");
     const mark = store.data.obs_auto_record_started as Mark;
-    store.data.obs_auto_record_started = { ...mark, startedAt: mark.startedAt - 60_000 }; // наша шла минуту
+    store.data.obs_auto_record_started = { ...mark, startedAt: mark.startedAt - elapsed };
     obs.recordStopped();
     obs.recording = true; // своя запись стримера, только что начата
     obs.recordStartedAt = Date.now();
     const stop = await command("record_stop");
-    expect(stop.data?.ignored).toBe("unconfirmed");
+    expect(stop.data?.ignored).toBe("not_ours");
     expect(obs.requests, "запись стримера не остановлена").not.toContain("StopRecord");
     expect(obs.recording).toBe(true);
     expect(store.data.obs_auto_record_started).toBeUndefined();

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 const seam = vi.hoisted(() => ({
   storage: {} as Record<string, unknown>,
   obsStatus: null as unknown,
+  session: null as string | null,
   onMsg: null as ((msg: unknown) => unknown) | null,
   setSceneCalls: [] as string[],
 }));
@@ -31,7 +32,7 @@ vi.mock("@core/env", () => ({
           for (const k of list) if (k in seam.storage) out[k] = seam.storage[k];
           return out;
         }),
-        set: vi.fn(async () => {}),
+        set: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(seam.storage, patch); }),
         remove: vi.fn(async () => {}),
       },
     },
@@ -51,6 +52,9 @@ vi.mock("@core/messaging", () => ({
   sendRuntime: vi.fn(async (msg: unknown) => {
     const m = msg as { type?: string; command?: string; data?: { sceneName?: string } };
     if (m?.type === "obs_command" && m.command === "get_status") return seam.obsStatus;
+    if (m?.type === "obs_command" && m.command === "claim_scene") {
+      return { success: true, data: { owned: true, tabId: 1, sessionId: seam.session } };
+    }
     if (m?.type === "obs_command" && m.command === "set_scene") {
       seam.setSceneCalls.push(m.data?.sceneName || "");
       return { success: true };
@@ -109,6 +113,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(1_800_000_000_000));
   seam.storage = {};
   seam.obsStatus = null;
+  seam.session = null;
   seam.setSceneCalls = [];
   document.body.innerHTML = "";
   history.replaceState(null, "", "/game");
@@ -121,6 +126,18 @@ afterEach(() => {
 });
 
 describe("пинг владения: только живая фаза делает вкладку владельцем", () => {
+  test("позднее подключение привязывает уже подтверждённую ночь к новой сессии", async () => {
+    nightMarkers();
+    await obsPanelFeature.enable(ctx);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(seam.storage.obs_auto_scene_state).toBeUndefined();
+    seam.session = "late";
+    await seam.onMsg?.({ type: "obs_event", eventType: "obs_connected" });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(seam.storage.obs_auto_scene_state).toMatchObject({
+      tabId: 1, sessionId: "late", currentTimeOfDay: "night",
+    });
+  });
   test("восстановленная из storage фаза — «не веду», и фолбэк её не оживляет", async () => {
     // Ядро жалобы 04.08: вкладка без единого распознанного маркера, но с
     // чужой фазой из obs_auto_scene_state, отвечала «веду» весь вечер.
@@ -318,6 +335,15 @@ describe("пинг владения: только живая фаза делае
     // Повторные тики вне комнаты НЕ порождают новых переключений.
     await vi.advanceTimersByTimeAsync(8_000);
     expect(seam.setSceneCalls.length).toBe(switchesInRoom + 1);
+  });
+
+  test.each([1, 2])("возврат DAY при полной навигации только из той же вкладки: tabId=%d", async tabId => {
+    history.replaceState(null, "", "/game-search");
+    seam.obsStatus = { success: true, data: { tabId, connected: true, currentScene: "я", sessionId: "obs1" } };
+    seam.storage.obs_auto_scene_state = { tabId: 1, sessionId: "obs1", currentTimeOfDay: "night", timestamp: Date.now() };
+    await obsPanelFeature.enable(ctx);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(seam.setSceneCalls).toEqual(tabId === 1 ? ["день"] : []);
   });
 
   test("третий пояс PERF-4: restore на неигровой странице не шлёт set_scene", async () => {

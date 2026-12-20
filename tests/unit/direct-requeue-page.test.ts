@@ -70,6 +70,22 @@ test("молчащий socket заканчивает восстановлени�
 });
 
 describe("панель поиска после подтверждённого перехода из комнаты", () => {
+  test.each(["restored", "new"])("обрыв после принятия сессии: новый ACK снимает экран ошибки (%s)", async state => {
+    const { p, deliver } = mount();
+    command("resume");
+    await vi.advanceTimersByTimeAsync(1);
+    Object.assign(p, { isFoundGame: false, sessionAccepted: true, isIniSearch: false, socketConnectionRefused: true });
+    p.socket.connected = false;
+    deliver("disconnect", "transport close");
+    await vi.advanceTimersByTimeAsync(251);
+    expect(p.socketConnectionRefused).toBe(true);
+    p.socket.connected = true;
+    Object.assign(p, { socketInitialized: true, isIniSearch: false, isSearching: true });
+    if (state === "restored") deliver("session_initialized", { timeInSearch: 210 });
+    else deliver("on_start_game_search", { success: true });
+    expect(p.socketConnectionRefused).toBe(false);
+    expect(reports.at(-1)?.state).toBe(`resume-${state}`);
+  });
   function panel() {
     const { p } = mount();
     const unwatch = vi.fn();

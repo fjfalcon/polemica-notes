@@ -51,7 +51,8 @@ vi.mock("@core/notes-store", async (importOriginal) => {
   const real = await importOriginal<typeof import("@core/notes-store")>();
   return {
     ...real,
-    loadNotes: vi.fn(async () => h.loadResult),
+    // Как storage.local: правка в памяти ещё не меняет чтение с диска.
+    loadNotes: vi.fn(async () => structuredClone(h.loadResult)),
     saveCustomTags: vi.fn(async (tags: string[]) => {
       h.savedTags = tags;
       return true;

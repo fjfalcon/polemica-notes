@@ -1203,6 +1203,16 @@ export function classifyIntentTarget(target: Element): "room-ready" | "search-ac
  */
 export function noteIntentClick(target: Element): void {
   if (!settings || settings.requeue_after_lobby_fail_enabled === false) return;
+  if (isSearchPage() && target.closest(SITE.profileSearchClose)) {
+    // Крестик отменяет и ещё не начавшееся восстановление из фоновой вкладки.
+    if (directResuming) {
+      directPort?.cancel();
+      directResumeFinished("cancelled");
+    }
+    clearPending();
+    reset();
+    return;
+  }
   const kind = classifyIntentTarget(target);
   if (kind === "room-ready" && isGameRoomPage()) {
     if (!roomReady && !gameStarted) {

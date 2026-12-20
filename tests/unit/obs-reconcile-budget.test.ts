@@ -515,6 +515,7 @@ describe("частичная запись storage не пускает расще
     expect(FakeSocket.created, "к новому адресу не пошли").toBe(0);
     expect(syncStore.data.obs_host, "адрес действительно не записался").toBeUndefined();
     expect(store.data.obs_password, "а пароль — записан (порядок: пароль → адрес)").toBe("новый");
+    expect(store.data.obs_password_host).toBe("ws://new-host:4455");
   });
 });
 
@@ -526,6 +527,45 @@ describe("пароль привязан к адресу (финальная мо
     }
     return undefined;
   }
+
+  test("сбой первого чтения не разрешает автоматическое соединение без привязки", async () => {
+    settings.current.obs_password = "пароль";
+    store.data.obs_password = settings.current.obs_password;
+    const { getSettings } = await import("@core/settings");
+    vi.mocked(getSettings).mockRejectedValueOnce(new Error("storage недоступен"));
+    await bootBackground();
+    expect(store.data.obs_password_host).toBeUndefined();
+    settings.current.obs_host = "ws://localhost:5566";
+    for (const fn of wiring.onSettings) fn({ obs_host: "ws://localhost:5566" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeSocket.created).toBe(0);
+    expect(await send({ type: "obs_command", command: "room_entered" }))
+      .toMatchObject({ success: true, data: { kicked: false } });
+  });
+
+  test("пароль без привязки после обновления и перезапуска требует подтверждения", async () => {
+    settings.current.obs_password = "пароль";
+    store.data.obs_password = settings.current.obs_password;
+    await bootBackground();
+    expect(store.data.obs_password_host).toBeUndefined();
+    expect(FakeSocket.created).toBe(0);
+    settings.current.obs_host = "ws://localhost:5566";
+    wiring.onMessage.length = 0;
+    wiring.onSettings.length = 0;
+    await bootBackground();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeSocket.created).toBe(0);
+    expect(await send({ type: "obs_command", command: "get_status" }))
+      .toMatchObject({ data: { needsPassword: true } });
+    const connect = send({ type: "obs_command", command: "connect",
+      data: { url: settings.current.obs_host, password: settings.current.obs_password } });
+    await flushMicrotasks();
+    FakeSocket.last?.hello();
+    await flushMicrotasks();
+    FakeSocket.last?.identified();
+    await connect;
+    expect(store.data.obs_password_host).toBe("ws://localhost:5566");
+  });
 
   test("адрес приехал по sync: со СВОИМ старым паролем на чужой сервер не идём", async () => {
     // Пароль введён для прежнего адреса — привязка это помнит.
@@ -559,6 +599,10 @@ describe("пароль привязан к адресу (финальная мо
     await vi.advanceTimersByTimeAsync(1000);
     await flushMicrotasks();
     expect(FakeSocket.created, "рестарт не уносит нас на чужой адрес").toBe(0);
+    const entry = send({ type: "obs_command", command: "room_entered" });
+    await flushMicrotasks();
+    expect(FakeSocket.created, "вход в игру не обходит привязку").toBe(0);
+    expect(await entry).toMatchObject({ success: true, data: { kicked: false } });
 
     // Пользователь ввёл пароль ЗДЕСЬ — транзакция привязывает его к адресу.
     settings.current.obs_password = "местный";

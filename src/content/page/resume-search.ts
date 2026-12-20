@@ -16,6 +16,8 @@ export interface ResumeClient {
   userInGame?: boolean | number | null;
   /** Сайт (12.11.2026): сессия сокета принята хотя бы раз на этой загрузке. */
   sessionAccepted?: boolean;
+  socketInitialized?: boolean;
+  socketConnectionRefused?: boolean;
   startSearch(): void;
   disconnectSocket(): void;
 }
@@ -55,6 +57,7 @@ export class ResumeSearch {
   private phase: "idle" | "waiting" | "finished" | "cancelled" = "idle";
   private generation = 0;
   private retried = false;
+  private lostConnection = false;
   private socket: ResumeSocket | null = null;
   private handlers: Array<[string, Handler]> = [];
   private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -148,7 +151,7 @@ export class ResumeSearch {
     this.socket = socket;
     if (!socket) return;
     const guarded = (handler: Handler): Handler => value => {
-      if (this.current(generation) && this.socket === socket) handler(value);
+      if (this.current(generation) && this.socket === socket && this.client.socket === socket) handler(value);
     };
     const add = (event: string, handler: Handler): void => {
       const callback = guarded(handler);
@@ -159,6 +162,7 @@ export class ResumeSearch {
       if (!value || typeof value !== "object" || !Object.hasOwn(value, "timeInSearch")) return;
       const time = (value as { timeInSearch?: unknown }).timeInSearch;
       if (typeof time === "number" && Number.isFinite(time) && time >= 0) {
+        this.clearPreviousDisconnect(socket);
         this.finish({ state: "restored", timeInSearch: time });
       } else {
         this.finish({ state: "refused", reason: "contract" });
@@ -166,6 +170,7 @@ export class ResumeSearch {
     });
     add("on_start_game_search", value => {
       if (value && typeof value === "object" && (value as { success?: unknown }).success === true) {
+        this.clearPreviousDisconnect(socket);
         this.finish({ state: "new" });
       } else if (value && typeof value === "object" && (value as { illegalState?: unknown }).illegalState === "in_game") {
         this.finish(this.options.confirmedQueue === true
@@ -182,6 +187,17 @@ export class ResumeSearch {
     add("connection_refused", () => this.finish({ state: "refused", reason: "server" }));
   }
 
+  /** notifyServerIsDown закрывает всю панель, а успешный повтор сайта
+   * сам этот флаг не снимает. Явный connection_refused завершает попытку. */
+  private clearPreviousDisconnect(socket: ResumeSocket): void {
+    const c = this.client;
+    if (this.lostConnection && socket.connected === true && c.sessionAccepted === true &&
+        c.socketInitialized === true && c.isSearching === true && c.isIniSearch === false &&
+        c.isFoundGame === false && c.socketConnectionRefused === true) {
+      c.socketConnectionRefused = false;
+    }
+  }
+
   private networkFailure(): void {
     if (this.phase !== "waiting" || this.retryTimer) return;
     // Сайт уже перезагружает страницу: повтор поверх уходящей страницы открыл
@@ -192,6 +208,7 @@ export class ResumeSearch {
       return;
     }
     this.retried = true;
+    this.lostConnection = this.client.socketConnectionRefused === true;
     this.generation++;
     this.detachSocket();
     if (this.pollTimer) clearTimeout(this.pollTimer);

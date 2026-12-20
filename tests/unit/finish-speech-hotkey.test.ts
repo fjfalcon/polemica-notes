@@ -121,6 +121,19 @@ describe("клавиша конца речи", () => {
 describe("выкрик и конец речи на одной клавише", () => {
   const shared = { outcry_hotkey_code: "KeyC", finish_speech_hotkey_code: "KeyC" };
 
+  test("на общей K защита от выкрика перекрывает и обработчик сайта", () => {
+    const keys = { outcry_hotkey_code: "KeyK", finish_speech_hotkey_code: "KeyK" };
+    outcryHotkeyFeature.enable(ctx(keys));
+    finishSpeechHotkeyFeature.enable(ctx(keys));
+    center(btn("Завершите речь"));
+    press("KeyK");
+    center(btn("Выкрикнуть"));
+    press("KeyK");
+    document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", repeat: true, bubbles: true }));
+    expect(clicks).toEqual(["Завершите речь"]);
+    expect(siteKeys).toEqual([]);
+  });
+
   test("своя речь — завершает речь; чужая — выкрикивает", () => {
     outcryHotkeyFeature.enable(ctx(shared));
     finishSpeechHotkeyFeature.enable(ctx(shared));

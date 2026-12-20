@@ -171,7 +171,13 @@ export class ObsClient {
     this.settings = { url, password };
     // Старый сокет отвязываем ДО замены: его onclose иначе убивал учёт нового.
     if (this.socket) {
+      const wasConnected = this.isConnected;
       this.closeCurrentSocket("Superseded by new connection");
+      if (wasConnected) {
+        this.scenes = [];
+        this.notifyAll("obs_disconnected");
+        void this.saveConnectionState(false);
+      }
     }
     try {
       return await new Promise<boolean>((resolve, reject) => {
@@ -673,7 +679,20 @@ export class ObsClient {
 
   async setCurrentScene(sceneName: string): Promise<boolean> {
     const seq = this.sceneEventSeq;
-    await this.request("SetCurrentProgramScene", { sceneName });
+    const session = this.sessionId;
+    try {
+      await this.request("SetCurrentProgramScene", { sceneName });
+    } catch (e) {
+      // Применённая команда без ответа не подтверждает прежнюю NIGHT.
+      if (session === this.sessionId && seq === this.sceneEventSeq && (e as Error).message === "Request timeout") {
+        this.sceneEventSeq++;
+        this.currentScene = null;
+        this.notifyAll("obs_scene_changed", null);
+        void this.saveConnectionState(true);
+      }
+      throw e;
+    }
+    if (session !== this.sessionId) throw new Error("OBS connection changed");
     // За время запроса пришло событие смены сцены (эхо нашей или более новая
     // ручная) — правду уже установило оно. Иначе запоздалый ACK возвращал
     // ночь поверх уже дневной сцены (внешний аудит №2, условный п.1).

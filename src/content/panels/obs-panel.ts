@@ -58,6 +58,7 @@ type TimeOfDay = "day" | "night";
 type ConnStatus = "default" | "connected" | "error";
 
 interface AutoSceneState {
+  tabId?: number;
   sessionId: string | null;
   currentTimeOfDay: TimeOfDay | null;
   /** Легаси-поле старых записей: читать и писать запрещено (находка E). */
@@ -298,6 +299,10 @@ let dayWhenOut = true;
 let scenes: ObsScene[] = [];
 let currentScene: string | null = null;
 let obsSessionId: string | null = null;
+let obsTabId: number | undefined;
+const pendingPublicScenes = new Set<number>();
+const remoteSceneGuards = new Map<string, ReturnType<typeof setTimeout>>();
+let sceneCommand = 0;
 
 let currentTimeOfDay: TimeOfDay | null = null;
 /**
@@ -367,7 +372,7 @@ let isVisible = false;
 // ─────────────────────────── OBS-команды (через background) ───────────────────────────
 
 async function obsCommand(
-  command: "get_status" | "set_scene" | "room_entered",
+  command: "get_status" | "set_scene" | "room_entered" | "claim_scene",
   data?: { sceneName?: string; manual?: boolean },
 ): Promise<any> {
   return sendRuntime<any>({ type: "obs_command", command, data });
@@ -398,7 +403,37 @@ export function syncObsRoomRoute(inRoom: boolean): void {
  * этой вкладке.
  */
 async function switchScene(sceneName: string, manual = false): Promise<boolean> {
+  const command = ++sceneCommand;
+  const protect = autoModeEnabled && (!nightScene || sceneName !== nightScene);
+  if (protect) {
+    const gen = autoGeneration;
+    const route = routeEpoch;
+    const path = gameRouteKey(location);
+    if (Date.now() - lastPreDayAt > PRE_DAY_FRESH_MS) await hideRoleBeforeDaySceneSwitch();
+    if (command !== sceneCommand || gen !== autoGeneration || route !== routeEpoch ||
+        path !== gameRouteKey(location) || !autoModeEnabled) return false;
+    pendingPublicScenes.add(command);
+    if (!matchRevealActive()) {
+      notifyRoleSceneGate("beforeDayScene");
+      applyRoleVisibility(false);
+    }
+  }
   const epoch = sceneInfoEpoch;
+  try {
+    return await sendScene(sceneName, manual, epoch);
+  } catch (e) {
+    if (protect && epoch === sceneInfoEpoch) {
+      currentScene = null;
+      sceneInfoEpoch++;
+      panel?.setCurrentScene(null);
+    }
+    throw e;
+  } finally {
+    if (pendingPublicScenes.delete(command)) healRolePin();
+  }
+}
+
+async function sendScene(sceneName: string, manual: boolean, epoch: number): Promise<boolean> {
   const response = await obsCommand("set_scene", { sceneName, manual });
   // Отказ по владению приходит как success с data.ignored: сцену НЕ трогали,
   // поэтому ни currentScene, ни подсветку обновлять нельзя — иначе панель
@@ -482,17 +517,30 @@ async function savePersistedAutoState(): Promise<void> {
   if (!autoModeEnabled || !currentTimeOfDay) return;
 
   try {
+    const phase = phaseEpoch;
+    const route = routeEpoch;
+    const generation = autoGeneration;
+    // Зарегистрировать владельца даже когда Program уже на нужной сцене:
+    // иначе другая комната могла увести эфир с NIGHT без нашего pre-day.
+    const claim = await obsCommand("claim_scene");
+    if (claim?.success) {
+      if (!claim.data?.owned || !claim.data.sessionId) return;
+      obsTabId = claim.data.tabId;
+      obsSessionId = claim.data.sessionId;
+    } else if (obsTabId !== undefined) return;
     if (!obsSessionId) {
       const connectionState = await getStoredConnectionState();
       obsSessionId = connectionState?.sessionId || null;
     }
-    if (!obsSessionId) return;
+    if (!obsSessionId || phase !== phaseEpoch || route !== routeEpoch || generation !== autoGeneration ||
+        !autoModeEnabled || !isGameRoomPath(location.pathname)) return;
 
     // lastAppliedRoleVisibility сюда НЕ пишется (adversarial 29.08.2026,
     // находка E): restore его принципиально игнорирует — латч описывает
     // живой DOM, а не прошлую загрузку. Мёртвое поле в storage — приманка
     // для будущего «а давайте восстановим».
     const state: AutoSceneState = {
+      tabId: obsTabId,
       sessionId: obsSessionId,
       currentTimeOfDay,
       timestamp: Date.now(),
@@ -523,6 +571,10 @@ async function clearPersistedAutoState(resetRuntimeState = false): Promise<void>
     healRolePin();
   }
   try {
+    if (obsTabId !== undefined) {
+      const state = (await browser.storage.local.get("obs_auto_scene_state")).obs_auto_scene_state as AutoSceneState | undefined;
+      if (state?.tabId !== undefined && state.tabId !== obsTabId) return;
+    }
     await browser.storage.local.remove("obs_auto_scene_state");
   } catch (e) {
     log.error(SCOPE, "Failed to clear OBS auto scene state", e);
@@ -545,6 +597,7 @@ async function restorePersistedAutoState(
 
   try {
     const resolvedStatus = status || (await getStoredConnectionState());
+    obsTabId = resolvedStatus?.tabId;
     if (!resolvedStatus?.connected || !resolvedStatus.sessionId) return false;
     if (stale()) return false;
 
@@ -557,6 +610,10 @@ async function restorePersistedAutoState(
     const stored = (res as any).obs_auto_scene_state as AutoSceneState | undefined;
     if (!stored || stored.sessionId !== obsSessionId || !stored.currentTimeOfDay) return false;
     if (stale()) return false;
+    // Снимок общий на браузер. Возвращать DAY после полной навигации
+    // может лишь вкладка, которая действительно покинула комнату.
+    if (stored.tabId !== undefined && stored.tabId !== obsTabId) return false;
+    if (!isGameRoomPath(location.pathname) && stored.tabId === undefined) return false;
     // Возраст обязателен: восстановление существует для F5 и смерти service
     // worker — это секунды-минуты. Старая запись означает давно ушедшую игру,
     // и восстановив её, вкладка утверждала бы в эфире фазу той игры (и шла бы
@@ -712,7 +769,8 @@ function ownOutThisGame(): boolean {
 
 /** Ночная сцена держится и показ ночью разрешён (сцена + не выбыл). */
 function nightShowSceneHeld(): boolean {
-  return !dayAtNightWhenOut() && nightRoleShowAllowed({ nightScene, currentScene });
+  return !pendingPublicScenes.size && !remoteSceneGuards.size && !dayAtNightWhenOut() &&
+    nightRoleShowAllowed({ nightScene, currentScene });
 }
 
 /** Целевая видимость роли для фазы С УЧЁТОМ сцены (живое состояние модуля). */
@@ -733,7 +791,7 @@ export function nightSceneSafeForRoleShow(): boolean {
 }
 
 export type RoleSceneGateReason = "gate" | "beforeDayScene" | "nightShow";
-type RoleSceneGateListener = (reason: RoleSceneGateReason, info?: { nightSince?: number }) => void;
+type RoleSceneGateListener = (reason: RoleSceneGateReason, info?: { nightSince?: number }, pending?: boolean) => void;
 let roleSceneGateListener: RoleSceneGateListener | null = null;
 
 /** Ведут ли автосцены OBS видимость ролей (тогда ночной показ — за ними). */
@@ -756,7 +814,8 @@ export function setRoleSceneGateListener(fn: RoleSceneGateListener): () => void 
 
 function notifyRoleSceneGate(reason: RoleSceneGateReason, info?: { nightSince?: number }): void {
   try {
-    roleSceneGateListener?.(reason, info);
+    roleSceneGateListener?.(reason, info,
+      autoModeEnabled && (pendingPublicScenes.size > 0 || remoteSceneGuards.size > 0));
   } catch (err) {
     log.error(SCOPE, "role scene gate listener threw", err);
   }
@@ -1803,6 +1862,7 @@ function handleOBSEvent(eventType: string, data: any): void {
         // бы только на смене фазы. Догоняем известную фазу сейчас; гейты
         // (автомод, комната, «уже на месте») — внутри autoSwitchScene.
         if (autoModeEnabled && currentTimeOfDay) {
+          if (isGameRoomPath(location.pathname)) void savePersistedAutoState();
           void autoSwitchScene(currentTimeOfDay);
           healRolePin();
         }
@@ -1821,6 +1881,9 @@ function handleOBSEvent(eventType: string, data: any): void {
       break;
 
     case "obs_connected":
+      if (autoModeEnabled && currentTimeOfDay && isGameRoomPath(location.pathname)) {
+        void savePersistedAutoState();
+      }
       // Раньше case отсутствовал: если GetSceneList после коннекта падал,
       // панель навсегда показывала «Не подключено» при живом соединении.
       panel?.setConnectionStatus("Подключено", "connected");
@@ -1929,6 +1992,7 @@ function applyAutoSettings(ctx: FeatureContext): void {
       void (async () => {
         if (known === "day") await hideRoleBeforeDaySceneSwitch();
         if (!autoModeEnabled || gen !== autoGeneration || route !== routeEpoch) return;
+        if (isGameRoomPath(location.pathname)) void savePersistedAutoState();
         await autoSwitchScene(known);
       })();
       // Симметрия teardown/enable (§4 п.7): выключение возвращает стили роли
@@ -1943,6 +2007,20 @@ function applyAutoSettings(ctx: FeatureContext): void {
   } else {
     stopDOMMonitoring();
   }
+}
+
+// Другая вкладка или попап меняет Program. Блокируем и отложенные показы,
+// и самолечение до ответа OBS. Снятие барьера само по себе NIGHT не доказывает.
+function releaseSceneGuard(id: string): void {
+  const timer = remoteSceneGuards.get(id);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  remoteSceneGuards.delete(id);
+  if (remoteSceneGuards.size || !autoModeEnabled) return;
+  currentScene = null;
+  sceneInfoEpoch++;
+  healRolePin();
+  void requestOBSStatus().then(healRolePin);
 }
 
 // ─────────────────────────── публичная фича ───────────────────────────
@@ -1965,6 +2043,25 @@ export const obsPanelFeature: Feature = {
     unsubMessage = onMessage((msg) => {
       if (!msg || typeof msg !== "object") return;
       const m = msg as any;
+      if (m.type === "obs_scene_guard") {
+        if (m.release) {
+          releaseSceneGuard(m.id);
+          return Promise.resolve({ guarded: false });
+        }
+        if (!autoModeEnabled || (nightScene && nightScene === m.sceneName) ||
+            (!isGameRoomPath(location.pathname) && !getRoleVisibilityTargets().length)) {
+          return Promise.resolve({ guarded: false });
+        }
+        // Запас сверх 1,5 с опроса и 10 с ожидания ответа OBS на случай
+        // потери сообщения при выгрузке фона.
+        remoteSceneGuards.set(m.id, setTimeout(() => releaseSceneGuard(m.id), 15000));
+        if (!matchRevealActive()) {
+          cancelPendingRoleVisibility();
+          notifyRoleSceneGate("beforeDayScene");
+          applyRoleVisibility(false);
+        }
+        return Promise.resolve({ guarded: true });
+      }
       if (m.type === "obs_event") {
         handleOBSEvent(m.eventType, m.data);
       }
@@ -2048,6 +2145,9 @@ export const obsPanelFeature: Feature = {
     // Снять подписки.
     unsubMessage?.();
     unsubMessage = null;
+    pendingPublicScenes.clear();
+    for (const timer of remoteSceneGuards.values()) clearTimeout(timer);
+    remoteSceneGuards.clear();
     stopGameUiMonitoring();
     stopDOMMonitoring();
 

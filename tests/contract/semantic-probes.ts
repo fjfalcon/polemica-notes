@@ -68,6 +68,15 @@ function inWindow(
 // ─────────────────────────── game-search.js ───────────────────────────
 
 export const gameSearchProbes: Record<string, Probe> = {
+  previousGamePanel: re(
+    /:[\w$]+\.userInGame\?[\w$]+\("div",\{staticClass:"p-play__profile-game--decide"/,
+    "перед таймером и приглашением решающий блок выбирается по одному userInGame",
+  ),
+  lobbyReference: (text) => ({
+    ok: text.includes('"Lobby",{ref:"gameSearchLobbyRef"') &&
+      /\.storeChangeUserInGame\([\w$]+\.gameId\)\)\}\)\),[\w$]+\.lobbyList=/.test(text),
+    detail: "ссылка на Lobby и присвоение lobbyList после обновления userInGame",
+  }),
   /** Непринятость обозначена ровно cursor-pointer, привязанным к !isGameAccepted. */
   acceptCursorBinding: re(
     /class:\{"cursor-pointer":![\w$]+\.isGameAccepted\}/,

@@ -99,6 +99,8 @@ let settings: Settings | null = null;
 let button: HTMLButtonElement | null = null;
 let panel: HTMLElement | null = null;
 let running = false;
+let runId = 0;
+let automatic = false;
 /** Отмена текущей разведки: выставляется на время сетевой части. */
 let abortCurrent: (() => void) | null = null;
 let pageHideListener: (() => void) | null = null;
@@ -293,7 +295,8 @@ function modeAllowed(mode: string, creds: Credentials): boolean {
  * fake-WebSocket-транскриптами (tests/unit/queue-peek-transcript.test.ts),
  * которым нужна прямая точка входа в сетевую часть.
  */
-export function peekOnce(creds: Credentials, mode: string): Promise<Record<string, QueueInfo>> {
+export function peekOnce(creds: Credentials, mode: string, confirmExit?: () => void): Promise<Record<string, QueueInfo>> {
+  const owner = runId;
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(socketUrl(creds));
     let settled = false;
@@ -310,8 +313,10 @@ export function peekOnce(creds: Credentials, mode: string): Promise<Record<strin
       settled = true;
       clearTimeout(timeout);
       clearTimeout(stopTimer);
-      abortCurrent = null;
-      registerPeekAbort(null);
+      if (owner === runId) {
+        abortCurrent = null;
+        registerPeekAbort(null);
+      }
       try {
         ws.close();
       } catch {
@@ -385,6 +390,7 @@ export function peekOnce(creds: Credentials, mode: string): Promise<Record<strin
     });
 
     ws.addEventListener("message", (event) => {
+      if (settled) return;
       const data = String(event.data);
 
       if (data.startsWith("0{")) {
@@ -411,6 +417,12 @@ export function peekOnce(creds: Credentials, mode: string): Promise<Record<strin
       seen.push(name);
 
       if (name === "session_initialized") {
+        if (leaving || searchStarted || owner !== runId) return;
+        if (running && (peekCancelled || !isSearchPage() || blockedReason() ||
+            (automatic && (document.hidden || settings?.queue_peek_auto !== true)))) {
+          leave(new PeekError("условия входа в очередь изменились"));
+          return;
+        }
         ws.send(
           `42${NS},${JSON.stringify([
             "start_game_search",
@@ -449,7 +461,7 @@ export function peekOnce(creds: Credentials, mode: string): Promise<Record<strin
                   : r.message === "game_search_disabled"
                     ? "поиск игр временно отключён"
                     : r.message || r.reason || "сервер отклонил заявку";
-        if (r.illegalState === "game_search") {
+        if (r.illegalState === "game_search" && !leaving && owner === runId) {
           // Похоже, прошлый заход не был закрыт до конца — просим выйти,
           // чтобы следующая попытка сработала.
           try {
@@ -484,6 +496,8 @@ export function peekOnce(creds: Credentials, mode: string): Promise<Record<strin
       }
 
       if (name === "on_stop_game_search") {
+        if (leaving) confirmExit?.();
+        if (!result && !failure) failure = new PeekError("поиск остановлен до получения состава");
         done();
         return;
       }
@@ -532,6 +546,8 @@ async function loadNoteIndexes(): Promise<NoteIndexes | null> {
 
 /** Поимённый состав, показанный последним, — для перерисовки при смене эфира. */
 let lastNamed: Record<string, QueueInfo> | null = null;
+let exitConfirmed = false;
+let renderVersion = 0;
 let unwatchStream: (() => void) | null = null;
 
 /**
@@ -546,14 +562,25 @@ function watchStreamWhileOpen(): void {
       stopStreamWatch();
       return;
     }
-    const queues = lastNamed;
-    void loadNoteIndexes().then((indexes) => {
-      if (panel?.isConnected && lastNamed === queues) renderPanel(queues, undefined, true, true, indexes);
-    });
+    refreshNames();
   }, () => settings?.obs_enabled === true);
 }
 
+function refreshNames(initial = false): void {
+  const queues = lastNamed;
+  if (!queues || (!initial && !panel?.isConnected)) return;
+  // Снять прежние прозвища синхронно, до чтения хранилища и статуса OBS.
+  const version = ++renderVersion;
+  renderPanel(queues, undefined, exitConfirmed, true);
+  void loadNoteIndexes().then(indexes => {
+    if (version === renderVersion && lastNamed === queues && panel?.isConnected) {
+      renderPanel(queues, undefined, exitConfirmed, true, indexes);
+    }
+  });
+}
+
 function stopStreamWatch(): void {
+  renderVersion++;
   unwatchStream?.();
   unwatchStream = null;
   lastNamed = null;
@@ -623,10 +650,11 @@ function renderPanel(
     ${note ? `<div style="color:#f59e0b;margin-bottom:6px">${escapeHtml(note)}</div>` : ""}
     ${rows}
     <div style="color:#8b93a7;margin-top:8px;font-size:11px">Снимок на момент нажатия.${
-      exited ? " Выход из очереди подтверждён сервером." : ""
+      exited ? " Выход из очереди подтверждён сервером." : peeked ? " Сервер не подтвердил выход. Проверьте поиск." : ""
     }</div>
   `;
   panel.querySelector("[data-close]")?.addEventListener("click", () => {
+    stopStreamWatch();
     panel?.remove();
     panel = null;
   });
@@ -675,7 +703,14 @@ async function runPeek(auto = false): Promise<void> {
   }
 
   running = true;
+  automatic = auto;
+  const id = ++runId;
+  const cancelled = () => id !== runId || peekCancelled || !isSearchPage() ||
+    (auto && (document.hidden || settings?.queue_peek_auto !== true));
   peekCancelled = false;
+  stopStreamWatch();
+  panel?.remove();
+  panel = null;
   if (button) {
     button.disabled = true;
     button.textContent = "Смотрю…";
@@ -685,12 +720,14 @@ async function runPeek(auto = false): Promise<void> {
     // Креды читаем ДО замера счётчиков: между замером и входом должно быть
     // как можно меньше времени.
     const creds = await readCredentials();
+    if (cancelled()) return;
     if (!creds) {
       renderPanel({}, "Не удалось прочитать данные аккаунта.");
       return;
     }
 
     const counts = await fetchQueueCounts();
+    if (cancelled()) return;
     if (!counts) {
       renderPanel({}, "Не удалось получить счётчики очередей.");
       return;
@@ -720,13 +757,14 @@ async function runPeek(auto = false): Promise<void> {
       // отмену, свежий счётчик, порог и собственный поиск игрока. Раньше
       // вторая попытка входила по данным десятисекундной давности и без
       // подтверждения — могла молча зайти в почти полную очередь.
-      if (peekCancelled) return;
+      if (cancelled()) return;
       if (blockedReason()) {
         renderPanel({}, "Состояние поиска изменилось — разведка отменена.");
         return;
       }
 
       const fresh = await fetchQueueCounts();
+      if (cancelled()) return;
       // Fail-CLOSED: без свежего счётчика мы не знаем размер очереди, а
       // `countOf(undefined) === 0` тихо отключил бы порог WARN_AT — главный
       // предохранитель фичи — и мы вошли бы в девятиместную очередь молча.
@@ -754,6 +792,7 @@ async function runPeek(auto = false): Promise<void> {
         // Пока показывался диалог, очередь могла дорасти — сверяемся ещё раз.
         // Тоже fail-closed: нет ответа — не заходим.
         const afterDialog = await fetchQueueCounts();
+        if (cancelled()) return;
         if (!afterDialog) {
           renderPanel(fresh, "Не удалось перепроверить счётчик — вход отменён.");
           return;
@@ -764,15 +803,18 @@ async function runPeek(auto = false): Promise<void> {
           return;
         }
       }
-      if (peekCancelled || blockedReason()) return;
+      if (cancelled() || blockedReason()) return;
 
       // Стоп-кран взводим ВПЛОТНУЮ к сетевой части: раньше он висел на всё
       // время диалогов и успевал истечь по сторожевому таймеру.
       setAutoAcceptSuppressed(true);
       try {
-        const queues = await peekOnce(creds, mode);
-        renderPanel(queues, undefined, true, true, await loadNoteIndexes());
+        let confirmed = false;
+        const queues = await peekOnce(creds, mode, () => { confirmed = true; });
+        if (cancelled()) return;
+        exitConfirmed = confirmed;
         lastNamed = queues;
+        refreshNames(true);
         watchStreamWhileOpen();
         log.info(SCOPE, "снимок очередей получен через", mode);
         return;
@@ -784,18 +826,20 @@ async function runPeek(auto = false): Promise<void> {
         // Отмена — тихий выход: панель «Не получилось» после disable() висела
         // бы на странице уже после разборки фичи, а при клике «Играть» пугала
         // бы всплывашкой ровно в момент старта поиска.
-        if (peekCancelled) return;
+        if (cancelled()) return;
         if (!(lastError instanceof PeekError) || !lastError.retryable) break;
         log.debug(SCOPE, "очередь", mode, "не подошла:", lastError.message);
       } finally {
-        setAutoAcceptSuppressed(false);
+        if (id === runId) setAutoAcceptSuppressed(false);
       }
     }
     throw lastError || new PeekError("не удалось получить состав");
   } catch (e) {
+    if (cancelled()) return;
     log.error(SCOPE, "peek failed", (e as Error)?.message || "unknown");
     renderPanel({}, `Не получилось: ${(e as Error).message}`);
   } finally {
+    if (id !== runId) return;
     abortCurrent = null;
     registerPeekAbort(null);
     running = false;
@@ -827,7 +871,7 @@ function scheduleAutoPeek(): void {
 
   const start = () => {
     autoPeekTimer = null;
-    if (autoPeekDone) return;
+    if (autoPeekDone || settings?.queue_peek_auto !== true) return;
     // Вкладку спрятали внутри паузы — не сжигаем попытку, а ждём показа
     // (иначе автозаход тихо терялся, хотя обещали «дождёмся видимой»).
     if (document.hidden) {
@@ -982,7 +1026,7 @@ export const queuePeekFeature: Feature = {
       // Панель поиска перерисовывается Vue (смена галочек, старт/стоп поиска)
       // — возвращаем кнопку на место. Вставка идемпотентна, цикла не будет.
       ensureButton();
-      if (settings?.queue_peek_auto && isSearchPage()) scheduleAutoPeek();
+      if (settings?.queue_peek_auto === true && isSearchPage()) scheduleAutoPeek();
     });
     // Уход со страницы посреди разведки: выходим из очереди явно, не полагаясь
     // на то, что сервер заметит обрыв (по замеру он держит сессию до 45с).
@@ -1013,14 +1057,25 @@ export const queuePeekFeature: Feature = {
     };
     document.addEventListener("click", playClickListener, true);
 
-    if (settings?.queue_peek_auto && isSearchPage()) scheduleAutoPeek();
+    if (settings?.queue_peek_auto === true && isSearchPage()) scheduleAutoPeek();
   },
   update(ctx: FeatureContext) {
+    const prev = settings;
     settings = ctx.settings;
+    if (settings.queue_peek_auto !== true) {
+      cancelAutoPeek();
+      if (running && automatic) cancelPeek("автопросмотр выключен");
+    }
+    if (prev?.nick_aliases_enabled !== settings.nick_aliases_enabled ||
+        prev?.nick_aliases_on_stream !== settings.nick_aliases_on_stream ||
+        prev?.obs_enabled !== settings.obs_enabled || prev?.nick_colors_enabled !== settings.nick_colors_enabled ||
+        prev?.nick_aliases_hide_condemned_on_stream !== settings.nick_aliases_hide_condemned_on_stream) refreshNames();
   },
   disable() {
     // Сначала выйти из очереди, потом всё остальное.
     cancelPeek("фича выключена");
+    runId++;
+    abortCurrent = null;
     stopStreamWatch();
     cancelAutoPeek();
     autoPeekDone = false;

@@ -650,6 +650,7 @@ function syncSiteFlag(): void {
 }
 
 function adoptSiteDecision(show: boolean, byUser: boolean): void {
+  if (show && publicScenePending && !matchRevealed) return;
   if (byUser) lastManualRoleActionAt = Date.now();
   // Скрытие увидели поздно (ролей ещё не было), но команду игрок отдал —
   // решение датируется ею: ночная автоматика его не переигрывает (аудит №3).
@@ -960,6 +961,7 @@ function manualBeforeNight(nightStart: number): boolean {
 let peekSceneSafe = false;
 
 function startPeek(): boolean {
+  if (publicScenePending && !matchRevealed) return true;
   if (peeking) return true;
   peekSceneSafe = !obsAutoScenesActive() || nightSceneSafeForRoleShow();
   peekRestoreHidden = isRolesHiddenByCSS();
@@ -1335,11 +1337,16 @@ let obsWasActive = false;
 let pendingNightShowSince: number | null = null;
 /** Начало ночи OBS (первый nightShow после дня) — эпоха ручных решений. */
 let obsNightSince: number | null = null;
+// От подтверждения скрытия до ответа OBS нельзя заново открыть стол
+// через D, удержание V или команду сайта. Это касается и чужого окна.
+let publicScenePending = false;
 
 function syncRolesWithSceneGate(
   reason: RoleSceneGateReason = "gate",
   info?: { nightSince?: number },
+  pending?: boolean,
 ): void {
+  if (pending !== undefined) publicScenePending = pending;
   // Матч окончен: уход эфира на дневную сцену стол не прячет — прятать нечего.
   if (matchRevealed) return;
   if (peeking) {
@@ -1761,6 +1768,10 @@ function disableWebcams() {
 // ─────────────────────────── хоткей D/В ───────────────────────────
 
 function handleRoleKey(e?: KeyboardEvent) {
+  if (publicScenePending && !matchRevealed) {
+    e?.stopPropagation();
+    return;
+  }
   // Пока подсматриваем, клавиша скрытия не действует — и человек должен
   // понимать почему: нажал — ничего не произошло — в логе есть строка.
   if (peeking) {
@@ -2090,6 +2101,7 @@ export const autoStartFeature: Feature = {
   },
 
   disable() {
+    publicScenePending = false;
     disableAutoAccept();
     disableGamePage();
 

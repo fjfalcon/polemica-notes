@@ -11,7 +11,7 @@
  * а не подстановкой в innerHTML.
  */
 import { log } from "@core/log";
-import { idKey, isIdKey, MAX_ALIAS, MAX_OWN_NOTE_TEXT, nickWithAlias } from "@core/notes-store";
+import { idKey, isIdKey, MAX_ALIAS, MAX_OWN_NOTE_TEXT, nickWithAlias, normalizeAlias } from "@core/notes-store";
 import { redactNick } from "@shared/redact";
 import { TAG_PRESETS } from "./tag-palette";
 import type { ModalPort } from "./modal-port";
@@ -207,6 +207,7 @@ export function openNickColorManager(port: ModalPort): void {
       return;
     }
     for (const entry of entries) {
+      const opened = port.model.notes[entry.key];
       const row = document.createElement("div");
       row.style.cssText =
         "display:flex;align-items:center;gap:10px;padding:7px 0;" +
@@ -239,8 +240,13 @@ export function openNickColorManager(port: ModalPort): void {
       who.style.cssText = "flex:1 1 auto;min-width:0;";
       const nick = document.createElement("div");
       // Идёт эфир и осуждёнку прячут: в кадре вместо неё — «🙈» (Б4).
+      let protectedAlias = entry.condemned;
       const relabel = () => {
-        const masked = entry.condemned && port.maskCondemned?.() === true;
+        const latest = port.model.notes[entry.key];
+        // Пока открыт редактор, ник-ключ мог перейти на ID или исчезнуть.
+        // В обоих случаях у старой строки больше нет разрешения на показ.
+        if (!latest || (typeof latest !== "string" && latest.aliasCondemned)) protectedAlias = true;
+        const masked = protectedAlias && port.maskCondemned?.() === true;
         nick.textContent = masked
           ? `${entry.nick} (🙈)`
           : nickWithAlias(entry.nick, entry.alias) + (entry.condemned ? " 🙈" : "");
@@ -304,7 +310,7 @@ export function openNickColorManager(port: ModalPort): void {
         const parts = [entry.text && "заметку", entry.alias && "свой ник", entry.color && "цвет"].filter(Boolean);
         const what = parts.length ? parts.join(", ") : "запись";
         if (!window.confirm(`Удалить ${what} игрока ${entry.nick}?`)) return;
-        void port.model.deleteEntry(entry.key).then((ok) => {
+        void port.model.deleteEntry(entry.key, opened).then((ok) => {
           if (ok) {
             if (expandedKey?.endsWith(entry.key)) expandedKey = null;
             render();
@@ -399,13 +405,19 @@ export function openNickColorManager(port: ModalPort): void {
         save.style.cssText =
           "padding:5px 12px;color:#fff;border:none;border-radius:6px;cursor:pointer;" +
           "font-size:12px;background:rgba(99,102,241,.6);flex:0 0 auto;";
+        let aliasBase = { alias: entry.alias, condemned: entry.condemned };
         const doSave = () => {
           const own = `a:${entry.key}`;
-          void port.model.setAlias(entry.key, input.value, box.checked).then((ok) => {
+          const draft = input.value;
+          const checked = box.checked;
+          void port.model.setAlias(entry.key, draft, checked, aliasBase).then((ok) => {
             if (!ok) {
               save.textContent = "не сохранилось";
               return;
             }
+            const alias = normalizeAlias(draft) ?? "";
+            aliasBase = { alias, condemned: !!alias && checked };
+            if (input.value !== draft || box.checked !== checked || !editor.isConnected) return;
             flashSaved(entry.key);
             // Пока ждали фон, могли открыть другой редактор — его не трогаем.
             if (expandedKey !== own) return;
@@ -425,6 +437,11 @@ export function openNickColorManager(port: ModalPort): void {
         const box = document.createElement("input");
         box.type = "checkbox";
         box.checked = entry.condemned;
+        const maskInput = () => {
+          input.type = (protectedAlias || box.checked) && port.maskCondemned?.() === true ? "password" : "text";
+        };
+        box.onchange = maskInput;
+        relabelRows.push(maskInput);
         const boxLabel = document.createElement("label");
         boxLabel.title =
           "Осуждёнка — не показывать этот ник на эфире (вне эфира он виден). Эфир — через интеграцию OBS";
@@ -471,13 +488,17 @@ export function openNickColorManager(port: ModalPort): void {
         save.style.cssText =
           "padding:5px 12px;color:#fff;border:none;border-radius:6px;cursor:pointer;" +
           "font-size:12px;background:rgba(99,102,241,.6);";
+        let textBase = entry.text;
         const doSave = () => {
           const own = `n:${entry.key}`;
-          void port.model.setNoteText(entry.key, area.value.trim()).then((ok) => {
+          const draft = area.value;
+          void port.model.setNoteText(entry.key, draft.trim(), undefined, textBase).then((ok) => {
             if (!ok) {
               save.textContent = "не сохранилось";
               return;
             }
+            textBase = draft.trim();
+            if (area.value !== draft || !editor.isConnected) return;
             flashSaved(entry.key);
             // Пока ждали фон, могли открыть другой редактор — его не трогаем.
             if (expandedKey !== own) return;
@@ -566,12 +587,15 @@ export function openNickColorManager(port: ModalPort): void {
 
   // Эфир начался/кончился при открытом окне — строки перемаскируются (Н5).
   // Открытый редактор не пересоздаём: это стёрло бы черновик.
-  const offStream = port.onStreamChange?.(() => {
+  const maskRows = () => {
     if (!overlay.isConnected) return;
     if (expandedKey === null) render();
     else relabelRows.forEach((f) => f()); // редактор с черновиком не трогаем (Н10)
-  }) ?? null;
+  };
+  const offStream = port.onStreamChange?.(maskRows) ?? null;
+  const offNotes = port.model.onNotesChanged(maskRows);
   const close = () => {
+    offNotes();
     offStream?.();
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();

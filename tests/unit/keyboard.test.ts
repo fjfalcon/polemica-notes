@@ -12,6 +12,22 @@ afterEach(() => {
 });
 
 describe("keyboard helpers and router gates", () => {
+  test("Escape в редакторе заметки не запускает действие за столом", () => {
+    const vote = vi.fn();
+    const off = keyboard.register("Escape", vote);
+    try {
+      document.body.innerHTML = '<div class="polemica-note-modal"><textarea></textarea></div>';
+      const dismiss = vi.fn();
+      document.addEventListener("keydown", dismiss, { once: true });
+      const press = () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true }));
+      press();
+      expect(vote).not.toHaveBeenCalled();
+      expect(dismiss).toHaveBeenCalledOnce();
+      document.body.replaceChildren();
+      press();
+      expect(vote).toHaveBeenCalledOnce();
+    } finally { off(); }
+  });
   test.each([
     ["KeyF", true],
     ["Digit1", true],

@@ -90,16 +90,17 @@ test("conflicting resume is refused without destroying the active owner", async 
   expect(mocks.postgameResume).toHaveBeenCalledWith("refused", 123); expect(queue.start(123)).toBe(true);
 });
 
-test("номер комнаты передаётся через порт, события панели не повторяют завершение поиска", async () => {
-  await prepare(queue);
-  queue.resume(123, true, 813);
+test.each([[true,true], [true,false], [false,true], [false,false]])("порт передаёт номер комнаты: queued=%s, postgame=%s", async (queued, afterGame) => {
+  const owner = afterGame ? postgame : queue;
+  await prepare(owner);
+  owner.resume(123, queued, 813);
   await Promise.resolve();
-  expect(commands.at(-1)).toMatchObject({ op: "resume", signalAt: 123, queued: true, previousGameId: 813 });
+  expect(commands.at(-1)).toMatchObject({ op: "resume", signalAt: 123, queued, previousGameId: 813 });
   report("resume-already-searching");
   report("stale-room-cleared");
   report("group-pending");
   report("group-ready");
-  expect(mocks.queueResume).toHaveBeenCalledExactlyOnceWith("already-searching", 123);
+  expect(afterGame ? mocks.postgameResume : mocks.queueResume).toHaveBeenCalledExactlyOnceWith("already-searching", 123);
   expect(mocks.queueResult).not.toHaveBeenCalled();
 });
 

@@ -86,10 +86,12 @@ function handlerFor(kinds: ControlKind[]): HotkeyHandler {
     const ready = kinds.filter((k) => actions.get(k)?.available());
     let acted = false;
     if (ready.length > 1) {
+      e.stopPropagation();
       log.warn(SCOPE, `общая клавиша: доступны ${kinds.join(" и ")} разом — не жмём`);
     } else if (ready.length === 1) {
       const kind = ready[0];
       if (shared && kind === "outcry" && now() - finishSeenAt < FINISH_GUARD_MS) {
+        e.stopPropagation();
         log.info(SCOPE, "общая клавиша: речь только что кончилась — выкрик не жмём");
       } else {
         acted = actions.get(kind)!.press();
@@ -133,7 +135,7 @@ function rebind(): void {
       b.off = null;
       continue;
     }
-    b.off = keyboard.register(code, b.handler);
+    b.off = keyboard.register(code, b.handler, { swallowRepeat: b.kinds.length > 1 });
   }
   // Общая клавиша: следим (только читаем DOM), когда конец речи был на
   // месте, — ловит и смену кнопок по таймеру, до которой нажатие не дошло.

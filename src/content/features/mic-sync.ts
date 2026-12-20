@@ -131,6 +131,7 @@ async function obsCommand(command: "get_input_mute" | "set_input_mute", muted?: 
 
 async function refreshObs(): Promise<void> {
   const gen = sourceGen;
+  const before = muteEvent;
   let next: ObsMicState;
   try {
     next = { muted: await obsCommand("get_input_mute"), problem: null };
@@ -138,7 +139,7 @@ async function refreshObs(): Promise<void> {
     next = { muted: null, problem: classifyError(e) };
   }
   // Источник сменили, пока шёл запрос: ответ про старый, свежий запрос уже идёт.
-  if (gen !== sourceGen) return;
+  if (gen !== sourceGen || before !== muteEvent) return;
   obs = next;
   render();
 }
@@ -152,13 +153,19 @@ async function refreshObs(): Promise<void> {
  * ждёт идущий; с другой — дожидается его и только потом идёт сам.
  */
 let alignInFlight: { muted: boolean; promise: Promise<boolean> } | null = null;
+let alignVersion = 0;
+let muteEvent = 0;
 
 async function alignGameMic(muted: boolean): Promise<boolean> {
+  const request = ++alignVersion;
+  const gen = sourceGen;
   while (alignInFlight) {
     const running = alignInFlight;
     if (running.muted === muted) return running.promise;
     await running.promise.catch(() => false);
+    if (request !== alignVersion || gen !== sourceGen) return false;
   }
+  if (!active || !isGameRoomPath(location.pathname)) return false;
   const promise = alignGameMicOnce(muted);
   alignInFlight = { muted, promise };
   try {
@@ -177,6 +184,8 @@ async function alignGameMicOnce(muted: boolean): Promise<boolean> {
   const deadline = Date.now() + GAME_VERIFY_MS;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
+    // Отправленный клик принадлежит игре: даже после смены источника
+    // следующий клик должен дождаться ответа на предыдущий.
     if (!active) return false;
     if (readGameMic()?.muted === muted) return true;
   }
@@ -192,15 +201,18 @@ export async function toggleMic(): Promise<void> {
     const current = obs.muted ?? game?.muted ?? false;
     const target = !current;
     const gen = sourceGen;
+    const before = muteEvent;
     let obsOk = true;
     try {
       await obsCommand("set_input_mute", target);
-      if (gen === sourceGen) obs = { muted: target, problem: null };
+      if (gen === sourceGen && before === muteEvent) obs = { muted: target, problem: null };
     } catch (e) {
       obsOk = false;
-      if (gen === sourceGen) obs = { muted: null, problem: classifyError(e) };
+      if (gen === sourceGen && before === muteEvent) obs = { muted: null, problem: classifyError(e) };
     }
+    if (gen !== sourceGen || !active || (before !== muteEvent && obs.muted !== target)) return;
     const gameOk = await alignGameMic(target);
+    if (gen !== sourceGen || !active || (before !== muteEvent && obs.muted !== target)) return;
     render();
     if (!obsOk) {
       // Самое опасное направление — «хотел выключить, а эфир слышит».
@@ -361,6 +373,7 @@ function start(ctx: FeatureContext): void {
     const m = msg as { type?: string; eventType?: string; data?: { inputName?: string; inputMuted?: boolean } };
     if (m?.type !== "obs_event") return undefined;
     if (m.eventType === "obs_input_mute_changed" && m.data?.inputName === (obsInput ?? inputName)) {
+      muteEvent++;
       const muted = m.data.inputMuted === true;
       obs = { muted, problem: null };
       render();

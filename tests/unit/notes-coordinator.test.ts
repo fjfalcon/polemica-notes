@@ -414,3 +414,13 @@ describe("миграция ник → id интентом", () => {
     expect(state.notes["u:7"]).toEqual({ text: "другой", timestamp: 1 });
   });
 });
+test("конфликт при поглощении ника отменяет весь пакет до записи", async () => {
+  state.notes = { "u:42": { text: "новый", timestamp: 2 }, Аня: "важно" };
+  const result = await applyNoteOps([
+    { key: "Аня", record: null, expected: "важно" },
+    { key: "u:42", record: { text: "цвет", timestamp: 3 }, expected: { text: "старый", timestamp: 1 } },
+  ]);
+  expect(result).toMatchObject({ ok: false, reason: "conflict" });
+  expect(state.saves).toBe(0);
+  expect(state.notes.Аня).toBe("важно");
+});

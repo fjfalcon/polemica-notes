@@ -11,7 +11,7 @@ import { installStoreUpdate, requestStoreUpdate } from "./store-update";
 import { handleRelayMessage } from "./twitch-relay";
 import { onMessage, sendToTab } from "@core/messaging";
 import { cleanRecent, LOBBY_HISTORY } from "@core/lobby-history";
-import { isGameRoomPath } from "@shared/routes";
+import { isGameRoomPath, isSearchPath } from "@shared/routes";
 import { getSettings, getSetting, onSettingsChanged } from "@core/settings";
 import {
   applyNoteOps,
@@ -187,7 +187,7 @@ async function countRoomTabs(excludeTabId?: number): Promise<number> {
  * буте воркера. Только СТОП-сторона: автостарт отсюда перезапускал бы запись,
  * которую стример только что остановил руками.
  */
-async function reconcileAutoRecord(): Promise<void> {
+async function reconcileAutoRecord(leavingTab?: number): Promise<void> {
   await enqueueRecord(async () => {
     const st = (await browser.storage.local.get({ [OBS_AUTO_RECORD_KEY]: null })) as Record<
       string,
@@ -208,12 +208,23 @@ async function reconcileAutoRecord(): Promise<void> {
       log.info("background", "автозапись: владение не подтверждено — флаг снят, запись не трогаем");
       return;
     }
-    if ((await countRoomTabs()) > 0) return; // игра ещё идёт где-то
-    const path = await obs.stopRecord();
+    if (await countRoomTabs(leavingTab)) return;
+    if (!(await confirmOwnership(mark))) {
+      await browser.storage.local.remove(OBS_AUTO_RECORD_KEY);
+      return;
+    }
+    const path = await stopAutoRecord();
     await browser.storage.local.remove(OBS_AUTO_RECORD_KEY);
     log.info("background", "автозапись: осиротевшая запись остановлена", path ?? "");
   }).catch((e) => log.warn("background", "сверка автозаписи не удалась", e));
 }
+
+// Полная навигация уничтожает роутер комнаты. На /game-search вкладка
+// уже ушла из неё, даже если предыдущий content ещё отвечает на сообщения.
+browser.tabs.onUpdated?.addListener((id, change) => {
+  if (!change.url?.startsWith("https://polemicagame.com/")) return;
+  if (isSearchPath(new URL(change.url).pathname)) void reconcileAutoRecord(id);
+});
 
 interface AutoRecordMark {
   startedAt: number;
@@ -241,31 +252,72 @@ async function confirmOwnership(mark: unknown): Promise<boolean> {
   const m = parseAutoRecordMark(mark);
   const session = obs.getStatus().sessionId;
   if (m === null || session == null) return false;
-  const status = await obs.getRecordStatus();
-  if (!status.active || status.paused || status.durationMs === null) return false;
-  const elapsed = Date.now() - m.startedAt;
-  if (Math.abs(status.durationMs - elapsed) > ownershipToleranceMs(elapsed)) return false;
-  if (m.session !== session) {
-    const moved: AutoRecordMark = { startedAt: m.startedAt, session };
-    await browser.storage.local.set({ [OBS_AUTO_RECORD_KEY]: moved });
+  // STOPPED посреди запроса делает ответ устаревшим. Возможное эхо
+  // своей остановки расходуется один раз: достаточно одной пересверки.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const stop = pendingStop;
+    if (stop && stop.starts === autoStarts && !stop.possibleEcho) return false;
+    const status = await obs.getRecordStatus();
+    if (session !== obs.getStatus().sessionId) return false;
+    if (stop !== pendingStop) continue;
+    if (!status.active || status.paused || status.durationMs === null) return false;
+    const now = Date.now();
+    const elapsed = now - m.startedAt;
+    if (Math.abs(status.durationMs - elapsed) > ownershipToleranceMs(elapsed)) return false;
+    // Даже если от прошлого файла ещё ждём STOPPED, это мог быть уже
+    // ручной перезапуск. Текущий вывод должен был идти ДО события. Когда
+    // старт и эхо пришли в один тик, различить их по длительности нельзя.
+    if (stop && stop.starts === autoStarts && stop.at !== m.startedAt &&
+        status.durationMs <= now - stop.at) return false;
+    if (m.session !== session) {
+      m.session = session;
+      await browser.storage.local.set({ [OBS_AUTO_RECORD_KEY]: m });
+      if (session !== obs.getStatus().sessionId) return false;
+      if (stop !== pendingStop) continue;
+    }
+    return true;
   }
-  return true;
+  return false;
 }
 
-// Событие обрабатывается в очереди записи, после всех команд, поставленных раньше
-// него. record_stop снимает метку в своей задаче, а живой вывод значит, что событие
-// относится к прежней записи, и метка остаётся.
+let autoStarts = 0;
+let stopEchoSession: string | null = null;
+let pendingStop: { at: number; possibleEcho: boolean; starts: number } | null = null;
+
+async function stopAutoRecord(): Promise<string | null> {
+  const before = pendingStop;
+  const session = obs.getStatus().sessionId;
+  const path = await obs.stopRecord();
+  // OBS может ответить раньше события. Позднее эхо учитываем однократно
+  // и только в том же соединении, без предположений о задержке сети.
+  stopEchoSession = before === pendingStop ? session : null;
+  return path;
+}
+
 obs.onRecordStopped(() => {
   const session = obs.getStatus().sessionId;
+  // Видно и уже выполняющейся задаче, пока она ждёт другую вкладку.
+  const event = { at: Date.now(), possibleEcho: session != null && stopEchoSession === session, starts: autoStarts };
+  stopEchoSession = null;
+  pendingStop = event;
   void enqueueRecord(async () => {
-    if (await obs.isRecording()) return;
+    if (event !== pendingStop) return;
     const st = (await browser.storage.local.get({ [OBS_AUTO_RECORD_KEY]: null })) as Record<
       string,
       unknown
     >;
     const mark = st[OBS_AUTO_RECORD_KEY];
-    if (mark == null) return;
+    if (mark != null && (event.possibleEcho || event.starts !== autoStarts) && await confirmOwnership(mark)) {
+      pendingStop = null;
+      return;
+    }
+    if (event !== pendingStop) return;
+    if (mark == null) {
+      pendingStop = null;
+      return;
+    }
     await browser.storage.local.remove(OBS_AUTO_RECORD_KEY);
+    if (pendingStop === event) pendingStop = null;
     if (session == null || parseAutoRecordMark(mark)?.session !== session) return;
     await browser.storage.local.set({ [OBS_AUTO_RECORD_MANUAL_STOP_KEY]: true });
     log.info("background", "автозапись: нашу запись остановили не мы — флаг снят");
@@ -303,12 +355,12 @@ async function passwordFitsHost(host: string): Promise<boolean> {
       unknown
     >;
     const bound = bag[OBS_PASSWORD_HOST_KEY];
-    // Привязки нет (обновились со старой версии) — считаем, что пароль от
-    // текущего адреса: ломать работающую связь апдейтом нельзя.
-    if (typeof bound !== "string" || !bound) return true;
+    // Старый локальный пароль без привязки мог пережить смену адреса
+    // через sync. Подтвердить пару можно только вручную на этом устройстве.
+    if (typeof bound !== "string" || !bound) return false;
     return sanitizeObsHost(bound) === sanitizeObsHost(host);
   } catch {
-    return true; // не смогли прочитать — не мешаем работать
+    return false;
   }
 }
 
@@ -466,6 +518,7 @@ async function handleObsCommand(cmd: ObsCommandMsg["command"], data: ObsCommandM
     switch (cmd) {
       case "room_entered": {
         const s = await getSettings();
+        if (s.obs_password && !(await passwordFitsHost(s.obs_host))) return { kicked: false };
         const kick = shouldKickObsOnRoomEntry({
           extensionEnabled: s.extension_enabled !== false,
           obsEnabled: s.obs_enabled === true && Boolean(s.obs_host),
@@ -628,9 +681,9 @@ async function decideAndClaim(tabId: number, manual: boolean): Promise<boolean> 
     }
     return true;
   } catch (e) {
-    // Хранилище недоступно — не блокируем автоматику.
+    // При неизвестном владельце публичная сцена может раскрыть чужую игру.
     log.debug("background", "scene ownership check failed", e);
-    return true;
+    return manual;
   }
 }
 
@@ -655,6 +708,38 @@ browser.tabs.onRemoved.addListener((closedId) => {
   });
 });
 
+// Program один на все вкладки, а захватываемый стол может быть в любой
+// из них. Инициатор уже скрыл свой стол; попап инициатора-вкладки не имеет.
+async function switchSceneAcrossTabs(sceneName: string, senderId?: number): Promise<boolean> {
+  const tabs = (await browser.tabs.query({ url: "*://*.polemicagame.com/*" }))
+    .filter(tab => tab.id != null && tab.id !== senderId && !tab.discarded);
+  if (!tabs.length) return obs.setCurrentScene(sceneName);
+  const id = crypto.randomUUID();
+  const guard = { type: "obs_scene_guard", id, sceneName } as const;
+  const protectedTabs: number[] = [];
+  try {
+    const ready = await Promise.all(tabs.map(async tab => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const reply = await Promise.race([
+          sendToTab<{ guarded: boolean }>(tab.id!, { ...guard, release: false }),
+          new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1500); }),
+        ]);
+        if (reply?.guarded) protectedTabs.push(tab.id!);
+        return typeof reply?.guarded === "boolean" || !silentTabLooksLikeRoom(tab);
+      } finally {
+        clearTimeout(timer);
+      }
+    }));
+    if (!ready.every(Boolean)) throw new Error("Игровая вкладка не подтвердила скрытие ролей");
+    // Ждём кадр в фоне: таймер неактивной вкладки браузер может замедлить.
+    if (protectedTabs.length) await new Promise(resolve => setTimeout(resolve, 30));
+    return await obs.setCurrentScene(sceneName);
+  } finally {
+    for (const tabId of protectedTabs) void sendToTab(tabId, { ...guard, release: true });
+  }
+}
+
 async function handleObsQuery(
   cmd: ObsCommandMsg["command"],
   data: ObsCommandMsg["data"],
@@ -670,9 +755,11 @@ async function handleObsQuery(
       const needsPassword = Boolean(s.obs_password) && !(await passwordFitsHost(s.obs_host));
       // Снимок — ПОСЛЕ ожиданий: снятый до них, он мог устареть на событие
       // смены сцены (внешний аудит №2, B01).
-      const st = obs.getStatus();
-      return { ...st, needsPassword, streaming: await obs.getStreaming() };
+      const streaming = await obs.getStreaming();
+      return { ...obs.getStatus(), tabId, needsPassword, streaming };
     }
+    case "claim_scene":
+      return { owned: await claimSceneOwnership(tabId), tabId, sessionId: obs.getStatus().sessionId };
     case "set_scene": {
       // Только владелец автосцены; ручной клик проходит всегда.
       if (!(await claimSceneOwnership(tabId, data?.manual === true))) {
@@ -680,7 +767,7 @@ async function handleObsQuery(
         // подсвечивал сцену, которой в OBS нет (ревью пакета D, блокер).
         return { ignored: "not_owner" };
       }
-      return obs.setCurrentScene(data?.sceneName ?? "");
+      return switchSceneAcrossTabs(data?.sceneName ?? "", tabId);
     }
     case "get_scenes":
       return obs.requestSceneList();
@@ -744,6 +831,7 @@ async function handleObsQuery(
         // Сессия ДО StartRecord: обрыв сразу после ответа оставил бы запись без метки.
         const session = obs.getStatus().sessionId;
         await obs.startRecord();
+        autoStarts++;
         if (session) {
           const mark: AutoRecordMark = { startedAt: Date.now(), session };
           await browser.storage.local.set({ [OBS_AUTO_RECORD_KEY]: mark });
@@ -774,8 +862,12 @@ async function handleObsQuery(
         // Другая вкладка ещё в комнате (стример смотрит две игры) — её игра
         // пишется тем же файлом. Комнатность спрашиваем у самих вкладок
         // (§4.10), а не по url-паттерну.
-        if ((await countRoomTabs(tabId)) > 0) return { ignored: "other_room_tabs" };
-        const path = await obs.stopRecord();
+        if (await countRoomTabs(tabId)) return { ignored: "other_room_tabs" };
+        if (!(await confirmOwnership(mark))) {
+          await browser.storage.local.remove(OBS_AUTO_RECORD_KEY);
+          return { ignored: "unconfirmed" };
+        }
+        const path = await stopAutoRecord();
         // Флаг — ПОСЛЕ подтверждённой остановки: упавший stopRecord не должен
         // осиротить живую запись (adversarial 26.08.2026, OBS-1).
         await browser.storage.local.remove(OBS_AUTO_RECORD_KEY);
@@ -837,6 +929,9 @@ async function handleObsQuery(
 
 let historyWrites = Promise.resolve();
 onMessage((msg: ExtMessage, sender) => {
+  if ("type" in msg && msg.type === "log_buffers" && !sender.tab) {
+    return loggingReady.then(() => log.syncBuffer(msg.action));
+  }
   if ("type" in msg && msg.type === "lobby_player_history") {
     const [nick] = cleanRecent([msg.nick]);
     if (!nick || (msg.action !== "remember" && msg.action !== "remove")) return Promise.resolve(false);
@@ -902,7 +997,9 @@ onMessage((msg: ExtMessage, sender) => {
       // физически не может пойти на новый сервер со старым паролем.
       if (password !== undefined) {
         try {
-          await browser.storage.local.set({ obs_password: password });
+          // При отказе sync или выгрузке фона новый пароль всё равно
+          // принадлежит только введённому вместе с ним адресу.
+          await browser.storage.local.set({ obs_password: password, [OBS_PASSWORD_HOST_KEY]: host });
         } catch (e) {
           log.error("background", "OBS: пароль не записался — адрес не трогаем", e);
           return { ok: false, stage: "password" };
@@ -918,8 +1015,6 @@ onMessage((msg: ExtMessage, sender) => {
         return { ok: false, stage: "host" };
       }
       lastObsIntent.host = host;
-      // Пароль (введённый ЗДЕСЬ или подтверждённый) относится к ЭТОМУ адресу.
-      if (password !== undefined) await bindPasswordToHost(host);
       log.info("background", "переход настроек OBS: транзакция адрес+пароль");
       // Правка кредов снимает ручную паузу: пользователь ждёт подключения.
       await obs.allowAutoReconnect();
@@ -1320,7 +1415,7 @@ browser.runtime.onInstalled.addListener((details) => {
 installErrorCapture("bg");
 // Обновление из магазина: применить сразу, когда это не помешает игре.
 installStoreUpdate();
-void getSetting("debug_logging_enabled").then((on) => log.setPersist(on));
+const loggingReady = getSetting("debug_logging_enabled").then((on) => log.setPersist(on));
 /**
  * Последние известные background'у значения настроек OBS.
  *

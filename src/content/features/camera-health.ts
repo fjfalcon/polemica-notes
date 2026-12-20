@@ -29,7 +29,7 @@ import { onDomChange } from "@core/dom";
 import { log } from "@core/log";
 import { showToast } from "@core/toast";
 import { SITE, TEXT, SITE_CLASS } from "@core/selectors";
-import { isGameRoomPath } from "@shared/routes";
+import { gameRouteKey, isGameRoomPath } from "@shared/routes";
 import type { Feature, FeatureContext } from "@core/feature";
 import type { Settings } from "@shared/types";
 
@@ -144,6 +144,8 @@ class CameraHealth {
   private stage: "refresh" | "reconnect" | null = null;
   /** Когда последний раз просили сервер пересоздать сессию (HARD_COOLDOWN_MS). */
   private lastHardAt = -Infinity;
+  private before = new Map<string, number>();
+  private reconnectRoute = "";
 
   enable(ctx: FeatureContext): void {
     this.settings = ctx.settings;
@@ -163,6 +165,7 @@ class CameraHealth {
   }
 
   disable(): void {
+    this.before.clear();
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.interval !== null) {
@@ -387,17 +390,40 @@ class CameraHealth {
     (document.head || document.documentElement).appendChild(s);
   }
 
-  /** Ники плиток с меткой обрыва — картина «до» и «после» для журнала. */
-  private deadLabels(): string[] {
-    return Array.from(document.querySelectorAll<HTMLElement>(`.${OVERLAY_CLASS}`)).map((badge) => {
-      const tile = badge.closest<HTMLElement>(SITE.player);
-      return tile ? tileLabel(tile) : "?";
-    });
+  /** Кнопка работает и при выключенных значках. Сравниваем живые потоки
+   * с замером перед командой, включая исчезнувшие за время ожидания. */
+  private inspectStreams(start = false): string[] {
+    const missing = new Set(this.before.keys());
+    const dead = new Set<string>();
+    for (const tile of document.querySelectorAll<HTMLElement>(SITE.player)) {
+      if (tile.classList.contains(SITE_CLASS.myPlayer)) continue;
+      const video = tile.querySelector<HTMLVideoElement>(SITE.playerVideoEl);
+      if (!video?.srcObject) continue;
+      const label = tileLabel(tile);
+      const prev = this.before.get(label);
+      let track: TrackLike | undefined;
+      try { track = (video.srcObject as MediaStream).getVideoTracks?.()[0]; } catch { /* Xray */ }
+      if (!track) continue;
+      missing.delete(label);
+      if (start) this.before.set(label, video.currentTime);
+      if (deadCause(track) || (!start && !video.paused && isFrozen(prev, video.currentTime)) ||
+          (this.frozenPasses.get(video) ?? 0) >= FROZEN_PASSES) dead.add(label);
+    }
+    return [...dead, ...missing];
   }
 
   private sendCmd(action: "refresh" | "reconnect"): void {
     this.stage = action;
     this.ensureProbe(() => {
+      if (!this.reconnecting || this.stage !== action || !this.unsubscribe) return;
+      if (gameRouteKey(location) !== this.reconnectRoute || !isGameRoomPath(location.pathname) ||
+          this.settings.camera_reload_enabled === false || ownSpeechInProgress()) {
+        this.reconnecting = false;
+        this.stage = null;
+        this.syncButton();
+        showToast("Обновление видео отменено: изменилась ситуация в комнате");
+        return;
+      }
       try {
         window.postMessage({ source: MEDIA_CMD_SOURCE, action }, location.origin);
       } catch {
@@ -427,9 +453,12 @@ class CameraHealth {
       return;
     }
     this.reconnecting = true;
+    this.reconnectRoute = gameRouteKey(location);
     this.syncButton();
     // Картина «до» — без неё по журналу не понять, что именно чинили.
-    log.info(SCOPE, `кнопка камер: мёртвых плиток ${this.deadLabels().length} [${this.deadLabels().join(", ")}]`);
+    this.before.clear();
+    const dead = this.inspectStreams(true);
+    log.info(SCOPE, `кнопка камер: мёртвых плиток ${dead.length} [${dead.join(", ")}]`);
     showToast("Обновляю видео…");
     // ЛЕСЕНКА. Сначала мягкий шаг: updateStreams() дожимает отложенные
     // подписки и не рвёт ничего — у остальных даже не мигнёт. Жёсткое
@@ -492,14 +521,27 @@ class CameraHealth {
       // не нужен вовсе, и ни у кого ничего не мигнуло.
       this.verdictTimer = setTimeout(() => {
         this.verdictTimer = null;
-        const still = this.deadLabels();
+        if (gameRouteKey(location) !== this.reconnectRoute) {
+          this.reconnecting = false;
+          this.stage = null;
+          this.syncButton();
+          return;
+        }
+        const still = this.inspectStreams();
         if (still.length === 0) {
           this.reconnecting = false;
           this.stage = null;
           this.syncButton();
-          log.info(SCOPE, "хватило мягкого шага — соединения не трогали");
+          log.info(SCOPE, "мягкий шаг выполнен, признаков обрыва нет");
           log.flushNow();
-          showToast("Видео обновлено");
+          showToast(this.before.size ? "Видео обновлено" : "Нет потоков для проверки видео");
+          return;
+        }
+        if (ownSpeechInProgress() || !isGameRoomPath(location.pathname) || this.settings.camera_reload_enabled === false) {
+          this.reconnecting = false;
+          this.stage = null;
+          this.syncButton();
+          showToast("Переподключение отложено — повторите после речи в комнате");
           return;
         }
         const wait = HARD_COOLDOWN_MS - (Date.now() - this.lastHardAt);
@@ -528,19 +570,20 @@ class CameraHealth {
       this.reconnecting = false;
       this.stage = null;
       this.syncButton();
-      const still = this.deadLabels();
+      if (gameRouteKey(location) !== this.reconnectRoute) return;
+      const still = this.inspectStreams();
       // Итог — в журнал и сразу на диск: это и есть доказательство «работает /
       // не работает» для разбора без повторной игры.
       log.info(
         SCOPE,
         still.length === 0
           ? "итог: все плитки ожили"
-          : `итог: не ожили [${still.join(", ")}] — проблема на их стороне`,
+          : `итог: не ожили [${still.join(", ")}]`,
       );
       log.flushNow();
       showToast(
         still.length > 0
-          ? "Видео пересобрано, но у кого-то поток так и не идёт — проблема на его стороне"
+          ? "Видео пересобрано, но часть потоков не восстановилась"
           : "Видео пересобрано",
       );
     }, VERDICT_DELAY_MS);

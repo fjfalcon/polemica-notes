@@ -226,6 +226,45 @@ describe("«авто»: главный микрофон OBS (9.75.0)", () => {
   const event = (inputName: string, inputMuted: boolean) =>
     obsReply.handler?.({ type: "obs_event", eventType: "obs_input_mute_changed", data: { inputName, inputMuted } });
 
+  test("последний мьют отменяет отложенное включение, пока сайт подтверждает первый", async () => {
+    vi.useFakeTimers();
+    try {
+      const btn = micButton(false);
+      const click = vi.fn();
+      btn.addEventListener("click", e => {
+        e.stopImmediatePropagation();
+        click();
+        setTimeout(() => {
+          btn.classList.toggle("off");
+          btn.querySelector("img")!.src = btn.classList.contains("off") ? OFF : ON;
+        }, 300);
+      }, true);
+      micSyncFeature.enable(ctx());
+      await vi.advanceTimersByTimeAsync(0);
+      for (const muted of [true, false, true]) {
+        event("Mic/Aux", muted);
+        await vi.advanceTimersByTimeAsync(80);
+      }
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(readGameMic()?.muted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("поздний ответ OBS после disable не включает микрофон игры", async () => {
+    obsReply.muted = true;
+    const btn = micButton(true);
+    micSyncFeature.enable(ctx());
+    await new Promise(r => setTimeout(r, 0));
+    obsReply.hold = "Mic/Aux";
+    const pending = toggleMic();
+    expect(obsReply.release).not.toBeNull();
+    micSyncFeature.disable();
+    obsReply.release?.();
+    await pending;
+    expect(btn.classList.contains("off")).toBe(true);
+  });
+
   test("события мьюта узнаются по НАСТОЯЩЕМУ имени из ответа фона, чужие — нет", async () => {
     obsReply.mainMic = "Мик/Доп";
     const btn = micButton(false);

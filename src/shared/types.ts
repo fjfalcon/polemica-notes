@@ -283,6 +283,7 @@ export interface ObsCommandMsg {
     | "disconnect"
     | "get_status"
     | "set_scene"
+    | "claim_scene"
     | "get_scenes"
     | "record_start"
     | "record_stop"
@@ -387,6 +388,8 @@ export interface OpenNickColorsMsg {
 export interface NoteOp {
   key: string;
   record: unknown | null;
+  /** Состояние до редактирования. null — ключ отсутствовал. */
+  expected?: unknown;
 }
 
 /** Применить точечные правки заметок через координатор в background. */
@@ -444,7 +447,7 @@ export interface NotesResultMsg {
    */
   /** Почему отказ. read_failed — писать нельзя, фолбэк запрещён;
    *  consent_exceeded — замен больше одобренного, нужен новый вопрос. */
-  reason?: "read_failed" | "consent_exceeded" | "bad_request";
+  reason?: "read_failed" | "consent_exceeded" | "bad_request" | "conflict";
   notes?: Record<string, unknown>;
   added?: number;
   replaced?: number;
@@ -569,6 +572,8 @@ export interface ApplyStoreUpdateMsg {
 }
 
 export type ExtMessage =
+  | { type: "obs_scene_guard"; id: string; sceneName: string; release: boolean }
+  | { type: "log_buffers"; action: "flush" | "reset" }
   | { type: "lobby_player_history"; action: "remember" | "remove"; nick: string }
   | ObsCommandMsg
   | ApplyStoreUpdateMsg

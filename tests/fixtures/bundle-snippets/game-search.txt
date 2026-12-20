@@ -49,3 +49,5 @@ getSearchState:function(){var e=this;return s(o().mark((function t(){var n,r;ret
 censorshipModesUpdate:function(e){var t=this;if(e&&e.queues){var n=e.queues;this.censorshipModes.forEach((function(e){var r=n[e.mode],a=r.players,s=r.available;(null!=a&&(Array.isArray(a)?(e.count=a.length,e.participants=a):(e.count=a,e.participants=void 0)),e.available=s,s)||t.selectedCensorshipModes.indexOf(e.mode)>=0
 /*—SNIPPET—*/
 data:function(){return{gameType:"league",role:"player",roles:["player","judge"],gameTypes:["league","fast"],socket:null,searchState:null,isIniSearch:!1,isSearching:!1,isFoundGame:!1,acceptingPhase:{processing:!1}
+ t("Lobby",{ref:"gameSearchLobbyRef",attrs:{modsDisabled:e.modsDisabled,currentUser:e.
+ e.storeChangeUserInGame(t.gameId))})),e.lobbyList=r,t.next=16;break;case 13:
