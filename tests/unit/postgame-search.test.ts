@@ -1109,21 +1109,62 @@ describe("панель очередей у кнопки", () => {
     expect(JSON.parse(sessionStorage.getItem(POSTGAME_PENDING_KEY)!)).toMatchObject({ mode: "prime", auto: false });
   });
 
-  test.each([[9, true], [8, false], [10, false]] as const)(
-    "перед «Играть» заново проверяет девятого: %i", async (players, joins) => {
-      vi.stubGlobal("fetch", serveQueues(players));
-      history.replaceState(null, "", "/game-search");
-      plantMark(0, { auto: true, mode: "standard" });
-      playButton();
-      const modes = document.createElement("div");
-      modes.className = "p-play__profile-modes";
-      modes.innerHTML = '<label class="p-play__profile-modes-item"><input type="checkbox" checked class="p-play__profile-modes-input"><span class="p-play__profile-modes-name">Обычный</span></label>';
-      document.body.append(modes);
-      postgameSearchFeature.enable({ settings: { ...ctx.settings, postgame_auto_at_nine: true, postgame_mode: "standard" } });
-      await vi.advanceTimersByTimeAsync(9000);
-      expect(clicked().includes(document.querySelector(".p-play__profile-button")!)).toBe(joins);
-    },
-  );
+  const autoRating = { settings: { ...ctx.settings, postgame_auto_at_nine: true,
+    postgame_auto_refresh: true, postgame_refresh_seconds: 1, postgame_mode: "polite" } } as const;
+
+  function ratingSelected(): void {
+    document.body.innerHTML = `<div class="p-play__profile-modes">
+      <label class="p-play__profile-modes-item"><input type="checkbox" checked class="p-play__profile-modes-input">
+        <span class="p-play__profile-modes-name">Рейтинг</span></label></div>`;
+    playButton();
+  }
+
+  test("«Авто при 9»: после выхода нажимает «Играть», даже если стол уже собрался", async () => {
+    let players = 9;
+    const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ queues: { polite: { players } } }) }));
+    vi.stubGlobal("fetch", fetcher);
+    playerTile(true, "state-killed");
+    postgameSearchFeature.enable(autoRating);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(JSON.parse(sessionStorage.getItem(POSTGAME_PENDING_KEY)!)).toMatchObject({ auto: true, mode: "polite" });
+    postgameSearchFeature.disable();
+
+    players = 0;
+    history.replaceState(null, "", "/game-search");
+    document.body.innerHTML = "";
+    decideBlock();
+    postgameSearchFeature.enable(autoRating);
+    await vi.advanceTimersByTimeAsync(100);
+    confirmQuitModal();
+    domSubscriber?.();
+    await vi.advanceTimersByTimeAsync(600);
+    ratingSelected();
+    domSubscriber?.();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(clicked().map(c => c.textContent)).toEqual(["Покинуть игру", "Покинуть лобби", "Играть"]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test("«Авто при 9»: перед «Играть» по-прежнему проверяет матч в другой вкладке", async () => {
+    vi.mocked(sendRuntime).mockResolvedValueOnce({ live: true });
+    history.replaceState(null, "", "/game-search");
+    plantMark(0, { auto: true, mode: "polite" });
+    ratingSelected();
+    postgameSearchFeature.enable(autoRating);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(clicked()).toHaveLength(0);
+    expect(warnHas("матч в другой вкладке")).toBe(true);
+  });
+
+  test("«Авто при 9»: смена режима во время перехода отменяет поиск", async () => {
+    history.replaceState(null, "", "/game-search");
+    plantMark(0, { auto: true, mode: "standard" });
+    ratingSelected();
+    postgameSearchFeature.enable(autoRating);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(clicked()).toHaveLength(0);
+    expect(warnHas("настройки очереди изменились")).toBe(true);
+  });
 
   test("появляется и исчезает вместе с кнопкой", async () => {
     vi.stubGlobal("fetch", serveQueues(3));

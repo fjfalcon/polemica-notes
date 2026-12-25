@@ -43,8 +43,8 @@
  *     открывается сама, и кнопка в `.ended` была бы под ней.
  *  2. На поиске: свежий мост взводит машину «выйти и встать в поиск»:
  *     [решающий блок? → «Покинуть игру» → «Покинуть лобби»] → «Играть».
- *     Без моста машина не делает НИЧЕГО — автоклики только как продолжение
- *     явного клика игрока по нашей кнопке секунды назад.
+ *     Мост создаёт клик игрока или включённое им «Авто при 9», когда
+ *     в выбранной очереди ровно девять игроков.
  *
  * Почему автоклик по модалке подтверждения здесь допустим (осознанное
  * исключение из правила «модалка сайта — решает игрок»): эта модалка —
@@ -64,7 +64,7 @@ import { gameRouteKey, isGameRoomPath, isSearchPath } from "@shared/routes";
 import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
 import { isRunningStageText } from "./queue-requeue";
 import { log } from "@core/log";
-import { fetchQueueState, QUEUE_TITLES } from "@core/queue-state";
+import { QUEUE_TITLES } from "@core/queue-state";
 import { readPostgameMode, type PostgameMode } from "@shared/postgame-mode";
 import { mountQueuePanel } from "./postgame-queue-panel";
 import { nextModeChoice } from "./postgame-mode-choice";
@@ -238,7 +238,6 @@ let playAttempts = 0;
 let episodeMode: PostgameMode = "site";
 let episodeAuto = false;
 let modeAttempts = 0;
-let nineProbe: { at: number; ready: boolean } | null = null;
 let lastClickAt = 0;
 /** Какой шаг кликали последним — пауза зависит от того, тот же он или новый. */
 let lastClickStage = "";
@@ -353,7 +352,6 @@ function resetEpisode(): void {
   episodeMode = "site";
   episodeAuto = false;
   modeAttempts = 0;
-  nineProbe = null;
   armed = false;
   armedAt = 0;
   quitAttempts = 0;
@@ -755,7 +753,9 @@ function onButtonClick(automatic = false): void {
     log.info(SCOPE, "кнопка «В поиск» нажата — запускаем подготовленный поиск в этой вкладке");
     return;
   }
-  log.info(SCOPE, "кнопка «В поиск» нажата — уходим на страницу поиска");
+  log.info(SCOPE, automatic
+    ? `«Авто при 9»: в очереди «${QUEUE_TITLES[episodeMode]}» 9 игроков — переходим к поиску`
+    : "кнопка «В поиск» нажата — уходим на страницу поиска");
   location.assign("/game-search");
 }
 
@@ -932,7 +932,7 @@ function giveUp(reason: string): void {
     key: `postgame-giveup-${Date.now()}`,
   });
   // Терминальность держится на armed=false: взвести машину заново может
-  // ТОЛЬКО новый мост (новый явный клик игрока). Сторожится тестом (H).
+  // ТОЛЬКО новый мост из комнаты. Сторожится тестом (H).
   resetEpisode();
 }
 
@@ -1167,8 +1167,7 @@ function searchTick(): void {
 
   // Шаг 1: сервер держит игрока в игре — жмём «Покинуть игру». Но СНАЧАЛА
   // сторож: не идёт ли живой матч игрока в другой вкладке (блокер A ревью
-  // 07.08.2026 — stream window стримера тоже ?role=viewer). Опрос только
-  // здесь: quit — единственный опасный шаг, «Играть» сторожа не требует.
+  // 07.08.2026 — stream window стримера тоже ?role=viewer).
   if (visibleEl(SITE.searchDecideBlock)) {
     decideSeen = true;
     // Как и в confirm-ветке: лоадер прошлой фазы к play-стадии не относится.
@@ -1270,25 +1269,12 @@ function searchTick(): void {
     return;
   }
   if (episodeAuto) {
-    // Между выходом из комнаты и «Играть» могло пройти несколько секунд
-    // или минут (ручное подтверждение). Разрешение только на один клик.
-    if (!nineProbe || (nineProbe.ready && now - nineProbe.at > 1000)) {
-      const probe = { at: now, ready: false };
-      nineProbe = probe;
-      void fetchQueueState().then(counts => {
-        if (nineProbe !== probe) return;
-        if (!counts?.some(q => q.mode === episodeMode && q.players === 9)) {
-          giveUp("в выбранной очереди уже не девять игроков или счётчик недоступен");
-          return;
-        }
-        probe.at = Date.now();
-        probe.ready = true;
-        scheduleDecision(MIN_DECISION_DELAY_MS);
-      });
-    }
-    if (!nineProbe.ready) return;
-    if (liveMatchGate(now) !== "pass") {
-      if (liveProbe.status === "done" && liveProbe.live) giveUp("идёт матч в другой вкладке");
+    // Девятка в комнате запускает весь переход. Даже если стол за время
+    // выхода собрался, встаём в ту же очередь на следующую игру.
+    const gate = liveMatchGate(now);
+    if (gate === "wait") return;
+    if (gate === "live") {
+      giveUp("идёт матч в другой вкладке");
       return;
     }
   }
@@ -1296,7 +1282,7 @@ function searchTick(): void {
     // Формулировка без аванса: подтверждение старта — секундомер сайта.
     showToast("Снова встаю в поиск… 🔁", { key: `postgame-acting-${Date.now()}` });
   }
-  clickStage(play, null, playAttempts, () => { playAttempts++; nineProbe = null; }, "Играть");
+  clickStage(play, null, playAttempts, () => playAttempts++, "Играть");
 }
 
 /**

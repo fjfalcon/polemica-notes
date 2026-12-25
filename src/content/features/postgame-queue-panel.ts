@@ -47,7 +47,7 @@ export function mountQueuePanel(root: HTMLElement, autoJoin: (mode: PostgameMode
     return { key, input, badge };
   });
   const atNine = box(options, "Авто при 9", checked => ({ postgame_auto_at_nine: checked }));
-  atNine.parentElement!.title = "Войти в выбранную очередь, когда в ней ровно 9 игроков";
+  atNine.parentElement!.title = "При 9 игроках выйти из игры и нажать «Играть» в выбранной очереди, даже если состав изменится";
   const repeating = box(options, "Автообновление", checked => ({ postgame_auto_refresh: checked }));
   const interval = document.createElement("select");
   interval.title = "Шаг автообновления и проверки «Авто при 9»";

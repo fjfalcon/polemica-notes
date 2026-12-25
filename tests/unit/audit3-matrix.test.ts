@@ -151,7 +151,12 @@ async function boot(c: Cell) {
     window.dispatchEvent(new Event("blur"));
     roleFakerFeature.disable(); obsPanelFeature.disable(); autoStartFeature.disable();
     await Promise.resolve(); site.dispose(); resetRolePinForTest(); clearToasts();
-    geometry.mockRestore(); vi.clearAllTimers();
+    geometry.mockRestore();
+    // clearAllTimers после setSystemTime отматывал performance.now() назад,
+    // а SharedDomObserver помнит время последнего прохода. Даём завершиться
+    // отложенным вызовам и проверяем изоляцию, не сбрасывая общие часы.
+    if (vi.getTimerCount()) await vi.runOnlyPendingTimersAsync();
+    expect(vi.getTimerCount(), "timers cleaned").toBe(0);
     document.head.innerHTML = "";
     document.documentElement.removeAttribute("data-pn-own-role-hidden");
     document.documentElement.removeAttribute("data-pn-role-faked");
