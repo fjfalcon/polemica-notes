@@ -4,6 +4,7 @@
  * заметный оверхед на активной игре. Теперь один наблюдатель с подписчиками и debounce.
  */
 import { log } from "./log";
+import { syncNickEmoji } from "./nick-emoji";
 import { isGameRoomPath } from "@shared/routes";
 
 /** Надёжный клик: нативный .click() + синтетическое событие как запасной путь. */
@@ -346,11 +347,13 @@ export function paintNickEl(el: HTMLElement, color: string, owner?: string): voi
     (el.dataset.pnNickColor || "") === color &&
     (owner === undefined || el.dataset.pnNickFor === owner)
   ) {
+    if (color.includes("gradient")) syncNickEmoji(el);
     return;
   }
   if (!color) {
     delete el.dataset.pnNickColor;
     delete el.dataset.pnNickFor;
+    syncNickEmoji(el);
     el.style.removeProperty("color");
     el.style.removeProperty("background");
     el.style.removeProperty("-webkit-background-clip");
@@ -361,6 +364,7 @@ export function paintNickEl(el: HTMLElement, color: string, owner?: string): voi
   // Владелец покраски — для сторожа пересадки (плитку может занять другой игрок).
   if (owner !== undefined) el.dataset.pnNickFor = owner;
   else delete el.dataset.pnNickFor;
+  syncNickEmoji(el);
   if (color.includes("gradient")) {
     el.style.background = color;
     el.style.setProperty("-webkit-background-clip", "text");

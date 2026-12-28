@@ -10,11 +10,12 @@
  *  • data-pn-alias — «замена» (плитка в игре): текст сайта схлопнут
  *    font-size:0, свой ник — ::before; настоящий ник — в title;
  *  • data-pn-alias-suffix — «Ник (свой)» (списки, профиль, разбор) — ::after.
- * Текст псевдоэлемента не входит в textContent, а наблюдатель документа
- * data-атрибутов не видит — ни читатели, ни конвейер мутаций не задеты.
+ * Текст псевдоэлемента не входит в textContent. Для градиента с эмодзи
+ * syncNickEmoji обновляет фрагменты по тому же правилу.
  * Запись идемпотентна (сравнение перед записью, инвариант §4).
  */
 import { onDomChangeImmediate } from "@core/dom";
+import { syncNickEmoji } from "@core/nick-emoji";
 import { watchStreamState } from "@core/stream-state";
 import { SITE } from "@core/selectors";
 import { aliasFrom, buildAliasIndex, type AliasIndex, type NotesMap } from "@core/notes-store";
@@ -48,6 +49,7 @@ export function setNickAlias(el: HTMLElement, alias: string, owner: string, mode
   setAttr(el, ALIAS_ATTR, show && mode === "replace" ? alias : null);
   setAttr(el, ALIAS_SUFFIX_ATTR, show && mode === "suffix" ? alias : null);
   setAttr(el, ALIAS_FOR_ATTR, show ? owner : null);
+  syncNickEmoji(el);
   // По наведению: в замене — настоящий ник; в суффиксе — «Ник (свой)»
   // целиком (в списках он обрезается многоточием, чтобы не переносить строку).
   if (show) {
@@ -186,19 +188,26 @@ export function applyMatchAliases(resolver: AliasResolver): void {
 }
 
 /**
- * Немедленная реакция на смену ника НА МЕСТЕ (Vue переписывает Text-узел):
+ * Немедленная реакция на смену ника (Vue меняет nodeValue или textContent):
  * обычные подписчики characterData не получают, и до прохода (≤2 с) новый
- * игрок плитки носил бы свой ник прежнего (ревью 22.10.2026, С1). Только
- * снимаем — правильный поставит обычный проход. Возвращает отписку.
+ * игрок плитки носил бы свой ник прежнего (ревью 22.10.2026, С1). Снимаем
+ * чужой псевдоним и обновляем видимые части ника до отрисовки кадра.
  */
 export function watchAliasText(): () => void {
   return onDomChangeImmediate((mutations) => {
     for (const m of mutations) {
-      if (m.type !== "characterData") continue;
-      const el = m.target.parentElement?.closest<HTMLElement>(`[${ALIAS_FOR_ATTR}]`);
+      let el: HTMLElement | null | undefined;
+      if (m.type === "characterData") {
+        el = m.target.parentElement?.closest<HTMLElement>(`[${ALIAS_FOR_ATTR}], [data-pn-nick-color]`);
+      } else if (m.type === "childList" && m.target instanceof HTMLElement) {
+        // textContent меняет детей самого узла. Не обходим предков для всех
+        // childList документа, включая анимации, чат и свои панели.
+        if (m.target.hasAttribute(ALIAS_FOR_ATTR) || m.target.hasAttribute("data-pn-nick-color")) el = m.target;
+      }
       if (!el) continue;
       const nick = el.textContent?.trim() || "";
-      if (el.getAttribute(ALIAS_FOR_ATTR) !== nick) clearNode(el);
+      if (el.hasAttribute(ALIAS_FOR_ATTR) && el.getAttribute(ALIAS_FOR_ATTR) !== nick) clearNode(el);
+      else syncNickEmoji(el);
     }
   });
 }

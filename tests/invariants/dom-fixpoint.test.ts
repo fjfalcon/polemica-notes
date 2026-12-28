@@ -94,7 +94,8 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
 });
 
 // ВАЖНО: @core/dom НЕ мокается — конвейер настоящий.
-import { domObserver, onDomChange } from "@core/dom";
+import { domObserver, onDomChange, paintNickEl } from "@core/dom";
+import { setNickAlias, watchAliasText } from "@content/features/player-notes/nick-alias";
 import { log } from "@core/log";
 import { getOwnUserId } from "@core/own-user";
 import { fetchActiveGames, fetchRoleBreakdown } from "@core/polemica-api";
@@ -198,6 +199,52 @@ afterEach(() => {
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("Градиент: эмодзи и свой ник не зацикливают наблюдатель и не меняют ключ заметки", async () => {
+  const el = document.createElement("span");
+  el.className = "info__name";
+  document.body.append(el);
+  const original = document.createTextNode("Игрок 23 👩🏾‍💻");
+  el.append(original);
+  let alias = "Свой 🖐️";
+  const paint = () => {
+    const nick = el.textContent!;
+    paintNickEl(el, "linear-gradient(red, blue)", nick);
+    setNickAlias(el, alias, nick, "replace");
+  };
+  const visible = () => Array.from(el.querySelectorAll<HTMLElement>("[data-pn-part]"), n => n.dataset.pnPart).join("");
+  const off = onDomChange(paint);
+  const offText = watchAliasText();
+  try {
+    paint();
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(visible()).toBe(alias);
+    expect(el.textContent).toBe(original.data);
+    expect(el.contains(original)).toBe(true);
+    el.textContent = "Новичок 🔥";
+    await Promise.resolve();
+    expect(el.hasAttribute("data-pn-alias")).toBe(false);
+    expect(el.title).toBe("");
+    expect(visible()).toBe("Новичок 🔥");
+    el.replaceChildren(original);
+    paint();
+    alias = ""; // начало эфира
+    paint();
+    expect(visible()).toBe(original.data);
+    expect(el.outerHTML).not.toContain("Свой");
+    expect((await driveToFixpoint()).settled).toBe(true);
+    original.data = "Другой 😃";
+    await Promise.resolve();
+    expect(visible()).toBe(original.data);
+    expect((await driveToFixpoint()).settled).toBe(true);
+    el.textContent = original.data; // Vue заменил узел, цвет и владелец прежние
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(visible()).toBe(original.data);
+  } finally {
+    off();
+    offText();
+  }
 });
 
 test("Экран оплаты: исправляется только подпись над «Тариф активирован» и «Играть»", async () => {

@@ -31,6 +31,7 @@
  */
 import { log } from "@core/log";
 import { escapeHtml } from "@core/escape";
+import { nickParts } from "@core/nick-emoji";
 import { onDomChange } from "@core/dom";
 import { SITE } from "@core/selectors";
 import {
@@ -631,9 +632,12 @@ function renderPanel(
           const raw = p.username ? nickWithAlias(p.username, alias) : String(p.id || "?");
           const color = colors ? nickColorFrom(colors, p.id, p.username) : "";
           const style = nickColorStyle(color);
-          const name = style
-            ? `<span style="${style}">${escapeHtml(raw)}</span>`
+          const label = color.includes("gradient")
+            ? nickParts(raw).map((part, i) => i % 2
+              ? `<span class="pn-nick-emoji">${escapeHtml(part)}</span>`
+              : escapeHtml(part)).join("")
             : escapeHtml(raw);
+          const name = style ? `<span style="${style}">${label}</span>` : label;
           const mmr = p.mmr ? ` <span data-pn-rating style="color:#8b93a7">${escapeHtml(String(p.mmr))}</span>` : "";
           return `<div style="padding:2px 0">${name}${mmr}</div>`;
         })

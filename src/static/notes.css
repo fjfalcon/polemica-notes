@@ -283,8 +283,8 @@
      относительно соседей — жалоба 22.10.2026, «1 3 5 не ровно стоят». */
   line-height: 0 !important;
 }
+.info__name[data-pn-alias] > .pn-nick-parts,
 .info__name[data-pn-alias]::before {
-  content: attr(data-pn-alias);
   display: inline-block;
   vertical-align: top;
   font-size: .875rem;
@@ -292,10 +292,15 @@
   /* Как у ника сайта: от схлопнутого узла ::before наследовал бы 0. */
   letter-spacing: -.005em;
 }
-.player.desktop-version .info__name[data-pn-alias]::before {
+.info__name[data-pn-alias]::before {
+  content: attr(data-pn-alias);
+}
+.player.desktop-version .info__name[data-pn-alias]::before,
+.player.desktop-version .info__name[data-pn-alias] > .pn-nick-parts {
   font-size: 1rem;
 }
-.player.mobile-version .info__name[data-pn-alias]::before {
+.player.mobile-version .info__name[data-pn-alias]::before,
+.player.mobile-version .info__name[data-pn-alias] > .pn-nick-parts {
   font-size: .8125rem;
   line-height: 1.125rem;
 }
@@ -312,6 +317,40 @@
    текста узла и красится тем же градиентом. */
 [data-pn-nick-color*="gradient"][data-pn-alias-suffix]::after {
   opacity: 1;
+}
+
+/* В градиентном нике с эмодзи части уже включают видимый псевдоним.
+   При замене содержимого Vue обычные псевдоэлементы возвращаются сразу. */
+.info__name[data-pn-alias]:has(> .pn-nick-parts)::before,
+[data-pn-alias-suffix]:has(> .pn-nick-parts)::after {
+  content: none;
+}
+.pn-nick-parts, .pn-nick-parts > i {
+  font-style: inherit;
+}
+/* Оригинал остаётся доступен для выделения и копирования. */
+.pn-nick-parts {
+  position: relative;
+}
+.pn-nick-parts > .pn-nick-source {
+  position: absolute;
+  z-index: 1;
+  color: transparent;
+  max-width: 100%;
+  overflow: hidden;
+}
+.pn-nick-parts > .pn-nick-source::selection {
+  background: Highlight;
+  color: HighlightText;
+}
+.pn-nick-parts > [data-pn-part] {
+  pointer-events: none;
+}
+.pn-nick-parts > [data-pn-part]::before {
+  content: attr(data-pn-part);
+}
+.pn-nick-emoji {
+  color: white;
 }
 
 /* «Участники»: ник со своим ником — одной строкой, как без него. Перенос
