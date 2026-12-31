@@ -1,8 +1,8 @@
 import { defineConfig } from "tsup";
 
 /**
- * Один JS-бандл, общий для обоих браузеров.
- * Различия Chrome/Firefox решаются на уровне манифеста (см. scripts/assemble.mjs)
+ * Один JS-бандл, общий для Chrome, Firefox и Safari.
+ * Различия решаются на уровне манифеста (см. scripts/assemble.mjs)
  * и webextension-polyfill (chrome.* -> browser.* в рантайме).
  *
  * Формат iife: content/background/popup в MV3 грузятся как классические скрипты,

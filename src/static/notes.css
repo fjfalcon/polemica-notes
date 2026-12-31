@@ -96,6 +96,109 @@
     position: relative !important;
 }
 
+/* «⋯» на сенсорном экране открывает меню только этой плитки. */
+.player-icons:has(> [data-pn-touch]) { top: -40px !important; }
+.player-icons:has(> [data-pn-touch]:only-child) { display: none !important; }
+.player-icons > .pn-collapse-button[data-pn-touch] {
+    position: relative;
+    width: 44px !important;
+    height: 40px !important;
+    background: rgba(11, 27, 57, .85) !important;
+    border-radius: 12px;
+    touch-action: manipulation;
+}
+.player-icons > [data-pn-touch] svg { width: 24px; height: 24px; }
+.player-icons:has(> .note-button .pn-note-dot) > [data-pn-touch]::after,
+.player-icons:has(> [data-pn-mute-state="muted"]) > [data-pn-touch]::before {
+    content: "";
+    position: absolute;
+    top: 4px; right: 4px;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #f59e0b;
+}
+.player-icons:has(> [data-pn-mute-state="muted"]) > [data-pn-touch]::before {
+    left: 4px; background: #ef4444;
+}
+.pn-touch-menu {
+    position: fixed; inset: 0; margin: auto;
+    box-sizing: border-box; width: min(360px, 94vw); height: fit-content;
+    max-height: 92dvh; overflow: auto; overscroll-behavior: contain;
+    padding: 14px; border: 1px solid #44608e; border-radius: 16px;
+    color: #fff; background: #102544; font: 16px/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+.pn-touch-menu::backdrop { background: rgb(0 0 0 / 55%); }
+.pn-touch-menu > strong { display: block; margin: 0 4px 12px; }
+.pn-touch-menu > div { display: grid; gap: 6px; }
+.pn-touch-menu .tooltip-text { font-size: 15px !important; }
+.pn-touch-menu button, .pn-crossover-dialog > button {
+    width: 100%; min-height: 44px; padding: 8px;
+    border: 0; border-radius: 10px; background: #233f66;
+    color: white; font: 500 15px/1.3 system-ui, sans-serif;
+}
+.pn-touch-menu > button, .pn-crossover-dialog > button {
+    margin-top: 12px; background: #3958b3;
+}
+.pn-touch-menu button:active { background: #42669a; }
+
+@media (pointer: coarse) {
+    .pn-crossover-dialog {
+        box-sizing: border-box; max-height: 92dvh !important; overflow-wrap: anywhere;
+    }
+    .polemica-note-modal {
+        box-sizing: border-box; z-index: 2147483500 !important;
+        padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+                 max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    }
+    .polemica-note-modal > div {
+        box-sizing: border-box; padding: 14px !important; width: 520px;
+        min-width: 0 !important; max-width: 100% !important; max-height: 100% !important;
+        overflow-wrap: anywhere; overscroll-behavior: contain; font: 14px/1.35 system-ui, sans-serif;
+    }
+    .polemica-note-modal summary {
+        min-height: 44px; line-height: 44px; color: #e6e9f0;
+        border-top: 1px solid rgb(255 255 255 / 12%); cursor: pointer;
+    }
+    .polemica-note-modal summary span {
+        float: right; margin: 8px; width: 26px; height: 26px; border-radius: 50%;
+        border: 1px solid rgb(255 255 255 / 45%); text-align: center; line-height: 26px;
+    }
+    .polemica-note-modal :is(input[type=text], input[type=password], textarea),
+    .pn-lobby-player-search input {
+        font-size: 16px !important; min-height: 44px;
+    }
+    .polemica-note-modal :is(button, label), .pn-lobby-recent button { min-height: 40px; }
+    .polemica-note-modal button { min-width: 40px; touch-action: manipulation; }
+    .polemica-note-modal .pn-palette > :is(button, span) {
+        width: 40px !important; height: 40px !important; box-sizing: border-box;
+    }
+    .polemica-note-modal .pn-custom-color { width: 84px !important; height: 40px !important; }
+    .pn-custom-color > span { right: 44px !important; }
+    .pn-custom-color button { top: 0 !important; right: 0 !important; font-size: 15px !important; }
+    .pn-note-entry, .pn-alias-editor { flex-wrap: wrap; gap: 6px !important; }
+    .pn-note-entry > div { flex-basis: calc(100% - 130px) !important; }
+    .pn-alias-editor > input { flex-basis: 100% !important; }
+    /* С клавиатурой в альбомной ориентации даже одна прилипшая строка
+       может перекрыть поле. Все действия доступны в конце прокрутки. */
+    .pn-note-actions { position: static !important; }
+    .pn-note-actions button { min-height: 44px; flex: 1 0 auto; }
+
+    .fp-panel .fp-header { padding: 4px !important; gap: 2px !important; }
+    .fp-panel .fp-header > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .fp-panel :is(.fp-header, .fp-strip) button, .fp-panel .fp-unlock {
+        min-width: 34px; min-height: 38px; font-size: 16px !important;
+    }
+    .fp-panel .fp-strip {
+        opacity: 1 !important; height: 40px !important; position: relative !important;
+        flex: 0 0 auto; order: -1; gap: 1px !important;
+    }
+    .fp-panel .fp-gear { max-width: calc(100% - 12px); }
+    .fp-panel .fp-resize-se { width: 26px !important; height: 26px !important; }
+    .fp-panel .fp-resize-e { width: 12px !important; bottom: 26px !important; }
+    .fp-panel .fp-resize-s { height: 12px !important; right: 26px !important; }
+    .fp-panel:has(> .fp-resize) .fp-body { margin: 0 12px 12px 0 !important; }
+}
+
 /* Стили для иконок при наведении */
 .stats-button:hover,
 .note-button:hover,

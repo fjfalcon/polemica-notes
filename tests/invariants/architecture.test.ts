@@ -826,7 +826,10 @@ describe("settings, release and manifest consistency", () => {
     });
     expect(firefox).toMatchObject({
       background: { scripts: ["background.js"] },
-      browser_specific_settings: { gecko: { strict_min_version: "121.0" } },
+      browser_specific_settings: {
+        gecko: { id: "polemica-notes@polemicagame", strict_min_version: "121.0" },
+        gecko_android: { strict_min_version: "153.0" },
+      },
     });
   });
 });
@@ -1043,7 +1046,8 @@ describe("§4.7 lifecycle heuristic", () => {
       // 36 → 12 после сегрегации 28.08.2026: обработчики диалогов уехали в
       // ./player-notes/note-modal и ./player-notes/nick-color-manager, и
       // сканируются теперь там же (glob включает подпапки).
-      listeners: 12,
+      // 12 → 7: пять действий используют общий onclick с сенсорным меню.
+      listeners: 7,
       timers: 1,
       reason:
         "button handlers are removed with owned nodes; toast removal is a harmless one-shot; " +

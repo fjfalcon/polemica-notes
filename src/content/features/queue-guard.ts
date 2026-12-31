@@ -16,6 +16,7 @@
  * chrome.alarms живёт в background и троттлингу вкладки не подвержен.
  */
 import { onDomChange } from "@core/dom";
+import { isSafariExtension } from "@core/env";
 import { sendRuntime, onMessage } from "@core/messaging";
 import { log } from "@core/log";
 import { SITE } from "@core/selectors";
@@ -201,6 +202,8 @@ export const queueGuardFeature: Feature = {
   id: "queue-guard",
   settingKey: "queue_background_warning_enabled",
   enable() {
+    // В Safari нет notifications.create, в том числе после импорта настроек.
+    if (isSafariExtension()) return;
     featureEnabled = true;
     onRoute = isSearchPage();
     applyQueueGuardState();

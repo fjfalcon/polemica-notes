@@ -8,16 +8,17 @@ type ModalOwner = Pick<ModalPort, "closeOpenModal" | "registerModal" | "unregist
 
 /** Отдельное окно по клику: курсор можно убрать с маленькой кнопки, пока едет сеть. */
 export class CrossoverDialog {
-  private active: { close(): void; route: string; anchor: HTMLElement } | null = null;
+  private active: { close(): void; route: string; anchor: HTMLElement; votes: boolean } | null = null;
 
-  check(enabled: boolean) {
+  check(enabled: boolean, votesEnabled = true) {
     const open = this.active;
-    if (open && (!enabled || !open.anchor.isConnected || open.route !== location.href)) open.close();
+    if (open && (!enabled || (open.votes && !votesEnabled) || !open.anchor.isConnected || open.route !== location.href)) open.close();
   }
 
-  async open(anchor: HTMLElement, username: string, load: () => Promise<Crossover | null | undefined>, owner: ModalOwner) {
+  async open(anchor: HTMLElement, username: string, load: () => Promise<Crossover | null | undefined>, owner: ModalOwner, votes = true) {
     owner.closeOpenModal();
     const dialog = document.createElement("dialog");
+    dialog.className = "pn-crossover-dialog";
     dialog.style.cssText = "position:fixed;inset:0;margin:auto;width:max-content;max-width:92vw;max-height:90vh;overflow:auto;height:fit-content;border:1px solid #5274af;border-radius:10px;padding:16px;background:#102544;color:white;font:14px/1.5 system-ui";
     const title = document.createElement("b");
     title.textContent = `Парная статистика · ${username}`;
@@ -36,14 +37,14 @@ export class CrossoverDialog {
     dialog.onclose = close;
     dialog.append(title, content, dismiss);
     document.body.append(dialog);
-    this.active = { anchor, route: location.href, close };
+    this.active = { anchor, route: location.href, close, votes };
     owner.registerModal(close);
     dialog.showModal();
     const data = await load();
     this.check(true);
     if (!dialog.isConnected) return;
     content.innerHTML = summary(data);
-    if (!data?.voteHistory?.matchIds.length) return;
+    if (!votes || !data?.voteHistory?.matchIds.length) return;
     const view = pairVotesView(data.voteHistory);
     content.append(view.body);
     await view.count();

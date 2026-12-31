@@ -237,6 +237,7 @@ export function menuHint(text: string): HTMLElement {
 /** Пустой контейнер меню «шестерёнки». Наполняется при каждом открытии. */
 export function buildGearMenu(root: HTMLElement): HTMLElement {
   const menu = document.createElement("div");
+  menu.className = "fp-gear";
   Object.assign(menu.style, {
     position: "absolute",
     top: "34px",
@@ -276,6 +277,7 @@ export function buildHoverStrip(opts: {
   extra?: Array<{ label: string; title: string; onClick: () => void }>;
 }): HTMLElement {
   const strip = document.createElement("div");
+  strip.className = "fp-strip";
   Object.assign(strip.style, {
     position: "absolute",
     top: "0",
@@ -330,6 +332,7 @@ export function buildUnlockChip(
   onUnlock: () => void,
 ): HTMLElement {
   const chip = document.createElement("button");
+  chip.className = "fp-unlock";
   chip.textContent = "🔓";
   chip.title = title;
   Object.assign(chip.style, {

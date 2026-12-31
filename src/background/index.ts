@@ -1053,6 +1053,11 @@ onMessage((msg: ExtMessage, sender) => {
       ok ? { ok: true } : { ok: false, reason: "нет id вкладки" },
     );
   }
+  // В Firefox Android tabs.query не перечисляет все вкладки (Mozilla 1583281).
+  // getPlatformInfo доступен фону, в контент-скрипте на него не полагаемся.
+  if ("type" in msg && msg.type === "postgame_auto_exit_supported") {
+    return browser.runtime.getPlatformInfo().then(({ os }) => !!os && os !== "android", () => false);
+  }
   // Сторож postgame-search: страница поиска спрашивает, держит ли КАКАЯ-ТО
   // другая вкладка живой матч игрока. Спрашиваем сами вкладки (инвариант
   // §4 п.10: достоверность состояния вкладки знает только она), а не
@@ -1194,11 +1199,11 @@ browser.notifications?.onClicked?.addListener?.((id) => {
   const tabId = tabIdFromAlarmName(id);
   if (tabId === null) return;
   void browser.notifications.clear(id);
-  // Клик = «верни меня в очередь»: показываем вкладку и поднимаем её окно.
+  // В Firefox для Android есть tabs, но нет windows.
   void browser.tabs
     .update(tabId, { active: true })
     .then((tab) =>
-      tab?.windowId != null ? browser.windows.update(tab.windowId, { focused: true }) : undefined,
+      tab?.windowId != null ? browser.windows?.update?.(tab.windowId, { focused: true }) : undefined,
     )
     .catch((e) => log.debug("background", "focus queue tab failed", e));
 });

@@ -1232,8 +1232,6 @@ describe("Firefox на macOS: опция отключена — с ней игр
       expect(shown(doc, "наушники")).not.toContain("mic_pin_firefox_row");
     });
 
-    test("попап вызывает показ приписки с признаками текущего браузера", () => {
-      expect(read("src/popup/index.ts")).toContain("showFirefoxMacMicNote(document, currentBrowserSigns(browser.runtime));");
-    });
+    // Вызов из настоящего попапа проверяет popup-mic-hotkey.test.ts.
   });
 });

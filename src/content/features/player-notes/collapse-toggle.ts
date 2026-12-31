@@ -27,6 +27,7 @@ export interface CollapseToggleCtx {
   onToggle(next: boolean): void;
   /** Тема кнопок фичи — тумблер выглядит как остальной ряд. */
   themeButton(button: HTMLElement): void;
+  openMenu?(group: HTMLElement): void;
 }
 
 const SVG_STYLE = 'style="color: rgba(66, 103, 178, 0.9);"';
@@ -45,14 +46,21 @@ function createToggle(ctx: CollapseToggleCtx): HTMLButtonElement {
   button.style.cssText = BUTTON_PLAIN_CSS;
   // Слушатель живёт на своём узле и умирает вместе с ним (уборка ряда идёт
   // через OWN_BUTTON_SELECTOR) — remove не нужен, §4.7 учтено в разрешении.
-  button.addEventListener("click", () => ctx.onToggle(!ctx.isCollapsed()));
+  button.type = "button";
+  button.addEventListener("click", (event) => {
+    if (button.dataset.pnTouch && button.parentElement && ctx.openMenu) {
+      event.stopPropagation();
+      ctx.openMenu(button.parentElement);
+    } else ctx.onToggle(!ctx.isCollapsed());
+  });
   ctx.themeButton(button);
   return button;
 }
 
 /** Идемпотентно привести группу кнопок к настройке свёрнутости. */
 export function syncCollapseState(iconsGroup: HTMLElement, ctx: CollapseToggleCtx): void {
-  const collapsed = ctx.isCollapsed();
+  const touch = !!ctx.openMenu && window.matchMedia?.("(pointer: coarse)")?.matches === true;
+  const collapsed = touch || ctx.isCollapsed();
   let toggle = iconsGroup.querySelector<HTMLElement>(`.${OWN.collapseButton}`);
   if (!toggle) {
     toggle = createToggle(ctx);
@@ -65,9 +73,11 @@ export function syncCollapseState(iconsGroup: HTMLElement, ctx: CollapseToggleCt
   // Element.prototype.setAttribute, и шпион идемпотентности его не видит
   // (dataset-мутация прошла зелёной — поймано при разработке теста).
   if (iconsGroup.dataset.pnCollapsed !== want) iconsGroup.setAttribute("data-pn-collapsed", want);
-  if (toggle.dataset.pnState !== want) {
+  if (toggle.dataset.pnState !== want || !!toggle.dataset.pnTouch !== touch) {
+    if (touch) toggle.dataset.pnTouch = "1";
+    else delete toggle.dataset.pnTouch;
     toggle.setAttribute("data-pn-state", want);
-    toggle.title = collapsed ? "Показать кнопки" : "Свернуть кнопки";
+    toggle.title = touch ? "Действия игрока" : collapsed ? "Показать кнопки" : "Свернуть кнопки";
     // Свёрнуто — «⋯» (за ним спрятан ряд); развёрнуто — шеврон «‹».
     toggle.innerHTML = collapsed ? SVG_COLLAPSED : SVG_OPEN;
     // Перекрасить ПОСЛЕ смены глифа: innerHTML приносит SVG с зашитым синим,

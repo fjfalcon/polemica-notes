@@ -29,8 +29,10 @@ import { TAG_PRESETS } from "./tag-palette";
 const VERSION = NOTES_VERSION;
 import { redactNick } from "@shared/redact";
 import type { ModalPort } from "./modal-port";
+import { fitNoteDialog } from "./modal-viewport";
 
 export function showNoteModal(port: ModalPort, username: string): void {
+  const touch = window.matchMedia?.("(pointer: coarse)")?.matches === true;
   // Оверлей (затемнение + клик мимо окна закрывает). Класс нужен для очистки в disable().
   const overlay = document.createElement("div");
   overlay.className = "polemica-note-modal";
@@ -168,6 +170,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
     setSel: (css: string) => void,
   ): HTMLDivElement => {
     const row = document.createElement("div");
+    row.className = "pn-palette";
     row.style.cssText = "display: flex; gap: 8px; margin-bottom: 15px; flex-wrap: wrap;";
 
     const makeSwatch = (css: string, name: string, custom: boolean): HTMLButtonElement => {
@@ -279,6 +282,24 @@ export function showNoteModal(port: ModalPort, username: string): void {
     },
   );
 
+  // На телефоне обе палитры могут занять целый экран. Текущий выбор
+  // виден и в закрытом виде, кнопки сохранения прямо под полями.
+  const palette = (label: HTMLElement, row: HTMLElement, selected: () => string): Node[] => {
+    if (!touch) return [label, row];
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    const sample = document.createElement("span");
+    summary.append(label.textContent ?? "", sample);
+    const update = () => {
+      sample.style.background = selected() || "transparent";
+      sample.textContent = selected() ? "" : "✕";
+    };
+    paletteRebuilds.push(update);
+    update();
+    details.append(summary, row);
+    return [details];
+  };
+
   let protectedInput = openedCondemned;
   /** Пометка на диске могла уже относиться к другому прозвищу. */
   const applyMask = (): void => {
@@ -301,6 +322,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
 
   // ── общие действия ──
   const close = () => {
+    offViewport();
     offNotes();
     condemnedBox.removeEventListener("change", applyMask);
     offStream?.();
@@ -482,6 +504,7 @@ export function showNoteModal(port: ModalPort, username: string): void {
   closeBtn.addEventListener("click", close);
 
   const buttons = document.createElement("div");
+  buttons.className = "pn-note-actions";
   // sticky: кнопки видны всегда, даже когда содержимое окна прокручивается.
   // bottom: -20px компенсирует padding модалки, чтобы полоса кнопок липла
   // ровно к её нижнему краю.
@@ -507,14 +530,17 @@ export function showNoteModal(port: ModalPort, username: string): void {
   };
   document.addEventListener("keydown", onKey, true);
   overlay.addEventListener("mousedown", (e) => {
-    if (e.target === overlay) close();
+    if (!touch && e.target === overlay) close();
   });
 
-  modal.append(title, former, aliasLabel, aliasInput, condemnedLabel, revealBtn, textarea, tagLabel, tagRow, nickColorLabel, nickColorRow, buttons);
+  modal.append(title, former, aliasLabel, aliasInput, condemnedLabel, revealBtn, textarea,
+    ...palette(tagLabel, tagRow, () => selectedTag),
+    ...palette(nickColorLabel, nickColorRow, () => selectedNickColor), buttons);
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+  const offViewport = fitNoteDialog(overlay, modal);
 
-  // Фокус в поле, курсор в конец текста.
-  textarea.focus();
+  // На телефоне клавиатура нужна только при явном касании поля.
+  if (!touch) textarea.focus();
   textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 }

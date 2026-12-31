@@ -31,6 +31,8 @@ vi.mock("@core/log", () => ({
 }));
 vi.mock("@core/toast", () => ({ showToast: vi.fn(), clearToasts: vi.fn() }));
 vi.mock("@core/settings", () => ({ setSettings: vi.fn(async () => {}) }));
+const extensionUrl = vi.hoisted(() => vi.fn(() => "chrome-extension://test/"));
+vi.mock("@core/env", () => ({ browser: { runtime: { getURL: extensionUrl } } }));
 
 /** Захват ответчика пробы + управляемый сторож живого матча. */
 let messageHandler: ((msg: unknown) => unknown) | null = null;
@@ -1364,6 +1366,113 @@ describe("postgame: cancellation and overlapping UI regressions", () => {
 });
 
 describe("postgame: final exit authorization", () => {
+  test.each(["pointerdown", "keydown"])("Firefox: %s до ответа фона запускает паузу перед подтверждением", async type => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendRuntime).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    plantMark();
+    decideBlock();
+    history.replaceState(null, "", "/game-search");
+    const add = vi.spyOn(document, "addEventListener");
+    const pending = postgameSearchFeature.enable(ctx);
+    const listener = add.mock.calls.find(([name, , capture]) => name === type && capture === true)?.[1];
+    add.mockRestore();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(listener).toBeTypeOf("function");
+    (listener as EventListener)({ isTrusted: true, target: document.querySelector(".p-play__profile-quit") } as Event);
+    confirmQuitModal();
+    answer(true);
+    await pending;
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(clicked()).toHaveLength(0);
+    expect(infoHas("игрок только что действовал сам")).toBe(true);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(clicked().at(-1)?.className).toBe("confirmQuit__content-btn");
+  });
+
+  test.each([
+    ["pointerdown", "до ответа"],
+    ["keydown", "до ответа"],
+    ["pointerdown", "после ответа"],
+    ["keydown", "после ответа"],
+    ["pointerdown", "между тиками"],
+  ])("Firefox: закрытие подтверждения (%s, %s) отменяет выход", async (type, when) => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendRuntime).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    plantMark();
+    decideBlock();
+    history.replaceState(null, "", "/game-search");
+    const add = vi.spyOn(document, "addEventListener");
+    const pending = postgameSearchFeature.enable(ctx);
+    const listener = add.mock.calls.find(([name, , capture]) => name === type && capture === true)?.[1] as EventListener;
+    add.mockRestore();
+    const opening: Pick<Event, "isTrusted" | "target"> = {
+      isTrusted: true, target: document.querySelector(".p-play__profile-quit"),
+    };
+    listener(opening as Event);
+    if (when !== "между тиками") confirmQuitModal();
+    if (when !== "до ответа") {
+      answer(true);
+      await pending;
+    }
+    if (when === "между тиками") confirmQuitModal();
+    const modal = document.querySelector(".confirmQuit")!;
+    const close = document.createElement("button");
+    modal.append(close);
+    const event: Pick<Event, "isTrusted" | "target"> = { isTrusted: true, target: type === "keydown" ? document : close };
+    listener(event as Event);
+    modal.remove();
+    if (when === "до ответа") {
+      answer(true);
+      await pending;
+    }
+    await vi.advanceTimersByTimeAsync(5000);
+    domSubscriber?.();
+    expect(sessionStorage.getItem(POSTGAME_PENDING_KEY)).toBeNull();
+    expect(clicked()).toHaveLength(0);
+  });
+
+  test("Firefox: отключение во время проверки платформы не оставляет таймер или подписку", async () => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    vi.mocked(sendRuntime).mockImplementationOnce(() => new Promise(() => {}));
+    const pending = postgameSearchFeature.enable(ctx);
+    postgameSearchFeature.disable();
+    expect(vi.getTimerCount()).toBe(0);
+    await pending;
+    expect(domSubscriber).toBeNull();
+    expect(messageHandler).toBeNull();
+  });
+
+  test("Firefox: если фон завис, выход остаётся ручным", async () => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    vi.mocked(sendRuntime).mockImplementationOnce(() => new Promise(() => {}));
+    plantMark();
+    inProgressModal();
+    history.replaceState(null, "", "/game-search");
+    const pending = postgameSearchFeature.enable(ctx);
+    await vi.advanceTimersByTimeAsync(2000);
+    await pending;
+    expect(infoHas("ждём решения")).toBe(true);
+    expect(clicked()).toHaveLength(0);
+  });
+
+  test.each([false, undefined, true])("Firefox: поддержка автоматического выхода %s", async supported => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    vi.mocked(sendRuntime).mockResolvedValueOnce(supported);
+    plantMark();
+    confirmQuitModal();
+    history.replaceState(null, "", "/game-search");
+    const saved = { settings: { ...ctx.settings, postgame_skip_confirm_enabled: true } };
+    await postgameSearchFeature.enable(saved);
+    expect(sendRuntime).toHaveBeenCalledWith({ type: "postgame_auto_exit_supported" });
+    postgameSearchFeature.update?.(saved);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saved.settings.postgame_skip_confirm_enabled).toBe(true);
+    expect(clicked().length > 0).toBe(supported === true);
+    if (!supported) expect(infoHas("ждём подтверждения")).toBe(true);
+  });
+
   test.each([
     ["confirm quit", () => confirmQuitModal()],
     ["in-progress game", () => inProgressModal()],
@@ -1452,6 +1561,20 @@ describe("postgame: prepared search after a finished match", () => {
     postgameSearchFeature.disable();
     setDirectPostgamePort(null);
     vi.unstubAllGlobals();
+  });
+
+  test("Firefox Android: бэкап с автоподтверждением не разрешает прямой выход", async () => {
+    extensionUrl.mockReturnValueOnce("moz-extension://test/");
+    vi.mocked(sendRuntime).mockResolvedValueOnce(false);
+    history.replaceState(null, "", `/game?game_id=${++nextGame}`);
+    endedScreen();
+    const saved = { settings: { ...ctx.settings, postgame_skip_confirm_enabled: true } };
+    await postgameSearchFeature.enable(saved);
+    postgameSearchFeature.update?.(saved);
+    domSubscriber?.();
+    expect(button()).toBeTruthy();
+    expect(port.prepare).not.toHaveBeenCalled();
+    expect(canPostgameDirectAct(Date.now(), "quit")).toBe(false);
   });
 
   test("finished screen only prepares a connection; an explicit click starts the flow", async () => {

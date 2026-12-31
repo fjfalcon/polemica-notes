@@ -59,6 +59,7 @@
  * decision-таймером; дедлайн эпизода — терминальный warn, а не молчание.
  */
 import { onDomChange, onDomChangeImmediate, safeClick, isVisible } from "@core/dom";
+import { browser } from "@core/env";
 import { SITE, TEXT, hasPhaseMarker, matchFinishedVisible } from "@core/selectors";
 import { gameRouteKey, isGameRoomPath, isSearchPath } from "@shared/routes";
 import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
@@ -190,6 +191,13 @@ const MARK_FAILURE_TEXT: Record<MarkFailure, string> = {
 };
 
 let settings: Settings | null = null;
+// Настройка с компьютера может приехать с бэкапом. Ограничиваем только
+// рабочую копию: ручное подтверждение отключает и прямой выход без модалки.
+let manualExit = false;
+let cancelPlatformCheck: (() => void) | null = null;
+function effectiveSettings(value: Settings): Settings {
+  return manualExit ? { ...value, postgame_skip_confirm_enabled: false } : value;
+}
 let unsubscribe: (() => void) | null = null;
 let offInvitation: (() => void) | null = null;
 let visibilityListener: (() => void) | null = null;
@@ -1036,6 +1044,9 @@ function searchTick(): void {
     return;
   }
   if (now - lastTrustedInputAt < USER_BACKOFF_MS) {
+    // Диалог может исчезнуть до окончания паузы. Запоминаем его сейчас,
+    // чтобы не открыть повторно, если игрок отменил выход.
+    if (visibleEl(SITE.confirmQuitModal) || visibleEl(SITE.inProgressModal)) confirmSeen = true;
     if (!backoffLogged) {
       backoffLogged = true;
       log.info(SCOPE, "возврат в поиск отложен: игрок только что действовал сам");
@@ -1379,8 +1390,39 @@ export const postgameSearchFeature: Feature = {
   id: "postgame-search",
   settingKey: "postgame_requeue_enabled",
 
-  enable(ctx: FeatureContext) {
-    settings = ctx.settings;
+  async enable(ctx: FeatureContext) {
+    // Учитываем ввод и во время пробуждения фона Firefox. Если игрок уже
+    // подтвердил выход или отменил поиск, не возобновляем этот переход.
+    let handledDuringCheck = false;
+    trustedListener = (e: Event) => {
+      if (!e.isTrusted) return;
+      noteTrustedInput();
+      const closing = e.target instanceof Element && e.target.closest(SITE.profileSearchClose);
+      if (armed && closing) resetEpisode();
+      // Крестик, клик по подложке и Escape могут убрать диалог до первого
+      // тика. Любое действие при открытом диалоге оставляет решение игроку.
+      if (!armed && !cancelPlatformCheck) return;
+      const dialog = visibleEl(SITE.confirmQuitModal) || visibleEl(SITE.inProgressModal);
+      if (cancelPlatformCheck && (closing || dialog)) handledDuringCheck = true;
+      if (armed && dialog) confirmSeen = true;
+    };
+    document.addEventListener("pointerdown", trustedListener, true);
+    document.addEventListener("keydown", trustedListener, true);
+    manualExit = false;
+    if (browser.runtime.getURL("").startsWith("moz-extension:")) {
+      // Не задерживать запуск остальных фич, если фон Firefox не ответил.
+      let cancel!: () => void;
+      const supported = await new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(false), 1500);
+        const finish = (ok?: boolean) => { clearTimeout(timer); resolve(ok === true); };
+        cancelPlatformCheck = cancel = () => finish(false);
+        void sendRuntime<boolean>({ type: "postgame_auto_exit_supported" }).then(finish, cancel);
+      });
+      if (cancelPlatformCheck !== cancel) return;
+      cancelPlatformCheck = null;
+      manualExit = !supported;
+    }
+    settings = effectiveSettings(ctx.settings);
     pageHiding = false;
     // Ответчик сторожа живого матча: фон спрашивает КАЖДУЮ игровую вкладку.
     messageUnsub = onMessage((msg) => {
@@ -1389,13 +1431,6 @@ export const postgameSearchFeature: Feature = {
       }
       return undefined;
     });
-    trustedListener = (e: Event) => {
-      if (!e.isTrusted) return;
-      noteTrustedInput();
-      if (armed && e.target instanceof Element && e.target.closest(SITE.profileSearchClose)) resetEpisode();
-    };
-    document.addEventListener("pointerdown", trustedListener, true);
-    document.addEventListener("keydown", trustedListener, true);
     visibilityListener = () => {
       if (document.hidden) {
         if (settings) queuePanel?.update(settings, false);
@@ -1431,13 +1466,15 @@ export const postgameSearchFeature: Feature = {
     };
     window.addEventListener("pagehide", pagehideListener);
     window.addEventListener("pageshow", pageshowListener);
-    if (isSearchPath(location.pathname)) consumePending();
+    if (handledDuringCheck) {
+      try { sessionStorage.removeItem(POSTGAME_PENDING_KEY); } catch { /* хранилище недоступно */ }
+    } else if (isSearchPath(location.pathname)) consumePending();
     unsubscribe = onDomChange(() => tick());
     tick();
   },
 
   update(ctx: FeatureContext) {
-    settings = ctx.settings;
+    settings = effectiveSettings(ctx.settings);
     if (isGameRoomPath(location.pathname) && !pageHiding) syncQueuePanel(canLeaveRoom());
     if (settings.postgame_requeue_enabled === false || settings.postgame_skip_confirm_enabled === false) {
       cancelPostgameDirect(true);
@@ -1449,6 +1486,8 @@ export const postgameSearchFeature: Feature = {
   },
 
   disable() {
+    cancelPlatformCheck?.();
+    cancelPlatformCheck = null;
     unsubscribe?.();
     unsubscribe = null;
     messageUnsub?.();

@@ -8,8 +8,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
 const target = process.argv[2];
-if (!["chrome", "firefox"].includes(target)) {
-  console.error("Usage: node scripts/assemble.mjs <chrome|firefox>");
+if (!["chrome", "firefox", "firefox-android", "safari"].includes(target)) {
+  console.error("Usage: node scripts/assemble.mjs <chrome|firefox|firefox-android|safari>");
   process.exit(1);
 }
 
@@ -55,8 +55,10 @@ async function main() {
 
   // 1. Манифест
   const base = JSON.parse(await fs.readFile(path.join(manifestDir, "manifest.base.json"), "utf8"));
+  // Отладка на телефоне не должна перезаписывать проверенное дерево dist/firefox.
+  const browser = target === "firefox-android" ? "firefox" : target;
   const overlay = JSON.parse(
-    await fs.readFile(path.join(manifestDir, `manifest.${target}.json`), "utf8"),
+    await fs.readFile(path.join(manifestDir, `manifest.${browser}.json`), "utf8"),
   );
   const manifest = deepMerge(base, overlay);
   await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2));

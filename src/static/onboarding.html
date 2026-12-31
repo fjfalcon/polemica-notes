@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Polemica Notes — первые шаги</title>
 <style>
   :root { color-scheme: dark; }
@@ -49,6 +50,11 @@
   }
   button:hover { background: #3d69ff; }
   .hint { color: #9aa3b5; font-size: 13px; }
+  @media (max-width: 480px) {
+    body { padding: 12px; }
+    .card { padding: 18px 14px; overflow-wrap: anywhere; }
+    .foot { flex-wrap: wrap; gap: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -58,19 +64,31 @@
 
   <div class="step">
     <div class="num">1</div>
-    <div>
+    <div id="pin-step">
       <h2>Закрепите иконку на панели</h2>
       <p>Нажмите на пазл <kbd>🧩</kbd> справа от адресной строки, найдите
       «Polemica Notes» и нажмите кнопку-булавку. Иконка останется на панели:</p>
       <span class="toolbar-demo">🧩 <span class="pin">📌</span> <span class="pbadge">P</span></span>
+    </div>
+    <div id="safari-step" hidden>
+      <h2>Разрешите доступ к сайту</h2>
+      <p>Откройте polemicagame.com в Safari. На Mac нажмите значок расширения
+      на панели, на iPhone или iPad выберите Polemica Notes в меню страницы.
+      Разрешите доступ к сайту и обновите вкладку.</p>
+    </div>
+    <div id="android-step" hidden>
+      <h2>Откройте расширение в Firefox</h2>
+      <p>На polemicagame.com нажмите «⋮» → «Расширения» → «Polemica Notes».
+      Разрешите доступ к сайту и обновите вкладку. Для заметки нажмите «⋯»
+      на плитке игрока.</p>
     </div>
   </div>
 
   <div class="step">
     <div class="num">2</div>
     <div>
-      <h2>Все настройки — по клику на иконку</h2>
-      <p>Клик по <span class="pbadge">P</span> открывает панель с вкладками:
+      <h2>Настройки расширения</h2>
+      <p>В панели Polemica Notes есть вкладки:
       Игра, Лобби, Плитка, Игроки, Стата, Роли, Стрим и Ещё. Заметки, цвета ников,
       автопринятие, сцены OBS — всё там. Не помните, где настройка, — наберите
       слово в строке поиска сверху.</p>

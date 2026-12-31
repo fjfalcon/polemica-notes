@@ -3,7 +3,8 @@
 Расширение для [polemicagame.com](https://polemicagame.com) с набором функций для игроков
 и стримеров: статистика, заметки, удобства в игре, интеграция с OBS и Twitch.
 
-Единая кодовая база на TypeScript, собирается под **Chrome (MV3)** и **Firefox (MV3)**.
+Единая кодовая база на TypeScript для **Chrome**, **Firefox** и **Safari** (Manifest V3).
+Поддержка Firefox для Android и Safari пока экспериментальная.
 
 Код основан на работах [Phil_Richards](https://t.me/smartestphill).
 
@@ -80,14 +81,16 @@
 
 Скачай архив из [последнего релиза](https://github.com/fjfalcon/polemica-notes/releases/latest):
 
-- **Firefox** — `polemica-notes-firefox-<версия>.xpi`: перетащить файл в окно браузера
+- **Firefox на компьютере** — `polemica-notes-firefox-<версия>.xpi`: перетащить файл в окно браузера
   (или `about:addons` → шестерёнка → «Установить дополнение из файла»).
   Файл подписан в Mozilla, поэтому ставится **постоянно**: переживает перезапуск браузера,
   настройки и заметки не стираются. В каталоге AMO дополнение не публикуется —
   распространяется только через релизы этого репозитория.
-  Старый путь (`polemica-notes-firefox-<версия>.zip` → `about:debugging#/runtime/this-firefox`
+  Старый путь (`polemica-firefox.zip` → `about:debugging#/runtime/this-firefox`
   → «Загрузить временное дополнение») остаётся для отладки, но такая установка слетает
   при закрытии Firefox **вместе со всеми данными расширения**.
+- **Firefox для Android 153+** — тот же подписанный `.xpi`.
+  [Как установить на телефон](#firefox-для-android-установка-и-проверка).
 - **Chrome / Яндекс.Браузер / Opera / Edge — из Chrome Web Store** (рекомендуется):
   <https://chromewebstore.google.com/detail/haacghfiifkhblmebkmdiifenndpofdo>
   Установка в один клик, **с автообновлением** — новые версии приезжают сами.
@@ -95,7 +98,7 @@
   же ссылке. Расширение опубликовано как *unlisted*: в каталоге и поиске
   стора его нет, ставится только по ссылке.
 - **Chrome — из архива** (если нужна версия свежее, чем в сторе) —
-  `polemica-notes-chrome-<версия>.zip`: распаковать → открыть `chrome://extensions`
+  `polemica-chrome.zip`: распаковать → открыть `chrome://extensions`
   → включить «Режим разработчика» → «Загрузить распакованное» → выбрать папку.
   Распаковывай всегда в **одну и ту же папку** с заменой файлов: ID распакованного расширения
   Chrome считает от пути, и новая папка для него — другое расширение с чистыми настройками.
@@ -118,6 +121,8 @@ npm install
 npm run build           # собирает dist/chrome и dist/firefox
 npm run build:chrome    # только Chrome
 npm run build:firefox   # только Firefox
+npm run build:android   # отдельная копия Firefox для проверки на телефоне
+npm run build:safari    # экспериментальная сборка для Mac, iPhone и iPad
 npm run typecheck       # tsc --noEmit
 npm test                # вся офлайн-сюита: unit + инварианты
 npm run test:contract   # контракт с ЖИВЫМ сайтом (сеть, гоняется по требованию)
@@ -137,11 +142,90 @@ npm run release:check   # сверка хэшей артефактов со шт
   Для публикации нужна подпись: `npx web-ext sign -s dist/firefox` (через AMO).
 - Запуск Firefox для разработки: `npm run dev:firefox`.
 
+### Firefox для Android: установка и проверка
+
+Минимум — Firefox 153 для Android: в этой версии Mozilla исправила
+[выбор файла для импорта в окне расширения](https://bugzilla.mozilla.org/show_bug.cgi?id=1962923).
+На компьютере остаётся Firefox 121. У расширения общий ID и один XPI.
+Поддержка Android появилась в 10.14.0.
+
+**Для постоянной установки** скачайте подписанный `polemica-notes-firefox-<версия>.xpi`
+на телефон. В Firefox откройте «Настройки» → «О Firefox», быстро нажмите на
+логотип Firefox пять раз. Вернитесь в настройки, выберите «Установить расширение
+из файла» и откройте XPI ([инструкция Mozilla](https://extensionworkshop.com/documentation/publish/install-self-distributed/)).
+
+**Для отладки** можно временно загрузить расширение с компьютера. Понадобятся
+`adb`, Firefox (`org.mozilla.firefox`), отладка по USB в Android и удалённая
+отладка по USB в Firefox. Используйте тестовое устройство: `web-ext` запускает
+расширение в основном профиле Firefox. Сначала сохраните резервную копию данных.
+
+```bash
+npm run build:android
+adb devices
+npm run dev:android -- --adb-device <ID_из_adb_devices>
+```
+
+Для отладки используется `dist/firefox-android/`. Архив
+`dist/polemica-firefox-android-unsigned.zip` не подписан и не подходит для
+постоянной установки. Общая сборка `npm run build` очищает обе тестовые сборки.
+
+На polemicagame.com откройте «⋮» → «Расширения» → «Polemica Notes», разрешите
+доступ к сайту и обновите страницу. На плитке игрока нажмите «⋯». Проверьте
+заметки после поворота экрана, сворачивания Firefox и перезагрузки вкладки.
+Для переноса между устройствами используйте «Ещё» → «Бэкап настроек и заметок»:
+Firefox для Android не синхронизирует `storage.sync` через аккаунт Mozilla.
+В режиме «В поиск» выход из матча подтверждайте вручную: Firefox для Android
+может не показать расширению все вкладки с игрой. Настройка автоматического
+подтверждения на компьютере сохраняется.
+В фоне Android может приостановить игру и задержать уведомления. Держите
+вкладку с поиском на экране. `localhost` для OBS указывает на сам телефон.
+
+### Safari: локальная проверка и TestFlight
+
+Минимум для расширения — Safari 16.4: в `content.js` используются регулярные
+выражения с просмотром назад. Локальная загрузка папки без Xcode требует
+версии Safari с командой **Add Temporary Extension**.
+
+`npm run build:safari` создаёт `dist/safari/` и проверяет неподписанный
+`dist/polemica-safari.zip` (нужны `zip` и `unzip`). Сборки Chrome и Firefox
+сохраняются. Общая команда `npm run build` очищает весь `dist` и собирает
+только Chrome и Firefox. Safari пока не входит в релизный процесс.
+
+1. На Mac в Safari откройте «Настройки» → «Дополнения» и включите функции
+   для веб-разработчиков. На вкладке для разработчиков выберите
+   **Add Temporary Extension** и укажите папку `dist/safari/`. Если Safari
+   потребует разрешить неподписанные расширения, делайте это только для теста.
+2. Откройте `https://polemicagame.com/`, разрешите расширению доступ к сайту
+   и перезагрузите страницу. Используйте тестовые заметки: проверьте запись,
+   чтение после обновления вкладки, экспорт и импорт. Временная установка
+   не подходит для хранения единственной копии данных.
+3. После активации Apple Developer Program создайте в App Store Connect запись
+   для macOS и iOS (включает iPadOS). В **Users and Access → Xcode Cloud →
+   Safari Web Extension Packager** загрузите ZIP. Проверьте предупреждения
+   упаковщика и протестируйте сборки через TestFlight до отправки на ревью.
+
+На сенсорном экране нажмите **«⋯» на плитке игрока**. Меню открывает заметку
+и доступные действия с камерой и звуком. В Лиге через него также доступны
+статистика, профиль, последние игры и пересечения. Настройка сворачивания ряда
+кнопок на компьютере сохраняется. На iPhone и iPad проверьте набор текста
+с экранной клавиатурой, сохранение после поворота и перетаскивание панелей.
+
+Ограничения: системные предупреждения о вылете из очереди отключены, обновления
+через GitHub не предлагаются. В Safari `storage.sync` не синхронизируется между
+устройствами. Для переноса используйте «Ещё» → «Бэкап настроек и заметок».
+Отдельно проверьте сенсорное управление, доступ к микрофону, сохранность данных
+после выгрузки фона и приватность ролей вне эфира. На телефоне `localhost`
+указывает на сам телефон, а не на компьютер с OBS.
+
+Apple: [локальная установка](https://developer.apple.com/documentation/safariservices/building-and-testing-a-safari-web-extension),
+[проверка совместимости](https://developer.apple.com/documentation/safariservices/assessing-your-safari-web-extension-s-browser-compatibility),
+[упаковка в App Store Connect](https://developer.apple.com/documentation/safariservices/packaging-and-distributing-safari-web-extensions-with-app-store-connect).
+
 ## Архитектура
 
 ```
 src/
-  manifest/        manifest.base.json + overlay'и chrome/firefox (мерджатся в scripts/assemble.mjs)
+  manifest/        manifest.base.json + overlay'и chrome/firefox/safari (мерджатся в scripts/assemble.mjs)
   core/            браузеро-независимое ядро
     env.ts             webextension-polyfill → единый `browser.*` для обоих браузеров
     settings.ts        типизированные настройки поверх storage.sync (+ local для секретов)

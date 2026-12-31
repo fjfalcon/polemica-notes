@@ -294,9 +294,9 @@ export function installSettingsSearch(doc: Document, opts: SettingsSearchOptions
   scroller?.addEventListener("change", () => {
     if (input.value) setTimeout(run, 0);
   });
-  // Попап открыли — можно сразу печатать, не целясь мышью в строку.
+  // На телефоне автофокус поднимает клавиатуру поверх настроек.
   try {
-    input.focus({ preventScroll: true });
+    if (!doc.defaultView?.matchMedia?.("(pointer: coarse)")?.matches) input.focus({ preventScroll: true });
   } catch {
     /* нет фокуса — не страшно */
   }

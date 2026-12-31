@@ -15,6 +15,7 @@ import { idKey, isIdKey, MAX_ALIAS, MAX_OWN_NOTE_TEXT, nickWithAlias, normalizeA
 import { redactNick } from "@shared/redact";
 import { TAG_PRESETS } from "./tag-palette";
 import type { ModalPort } from "./modal-port";
+import { fitNoteDialog } from "./modal-viewport";
 
 /**
  * Диалог «Цвета ников»: все сохранённые цвета одним списком — ник, id,
@@ -70,6 +71,7 @@ export function openNickColorManager(port: ModalPort): void {
       : `${found.nick} — id не найден, запись привяжется к нику. Выберите цвет или напишите заметку:`;
     info.style.cssText = "color:rgba(255,255,255,.75);font-size:12px;margin:10px 0 6px;";
     const palette = document.createElement("div");
+    palette.className = "pn-palette";
     palette.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
     const options = [
       ...TAG_PRESETS.filter((p) => p.css).map((p) => ({ css: p.css, name: p.name })),
@@ -209,6 +211,7 @@ export function openNickColorManager(port: ModalPort): void {
     for (const entry of entries) {
       const opened = port.model.notes[entry.key];
       const row = document.createElement("div");
+      row.className = "pn-note-entry";
       row.style.cssText =
         "display:flex;align-items:center;gap:10px;padding:7px 0;" +
         "border-bottom:1px solid rgba(255,255,255,.08);";
@@ -332,6 +335,7 @@ export function openNickColorManager(port: ModalPort): void {
       // ── раскрытая палитра ──
       if (expandedKey === `c:${entry.key}`) {
         const palette = document.createElement("div");
+        palette.className = "pn-palette";
         palette.style.cssText =
           "display:flex;gap:8px;padding:8px 0 10px;flex-wrap:wrap;" +
           "border-bottom:1px solid rgba(255,255,255,.08);";
@@ -375,6 +379,7 @@ export function openNickColorManager(port: ModalPort): void {
       // ── раскрытый редактор своего ника ──
       if (expandedKey === `a:${entry.key}`) {
         const editor = document.createElement("div");
+        editor.className = "pn-alias-editor";
         editor.style.cssText =
           "display:flex;gap:8px;align-items:center;padding:8px 0 12px;" +
           "border-bottom:1px solid rgba(255,255,255,.08);";
@@ -541,6 +546,7 @@ export function openNickColorManager(port: ModalPort): void {
     rowEl.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;align-items:center;";
     for (const css of port.model.customTags) {
       const item = document.createElement("span");
+      item.className = "pn-custom-color";
       item.style.cssText = "position:relative;width:24px;height:24px;flex:0 0 auto;";
       const dot = document.createElement("span");
       dot.style.cssText = `
@@ -574,7 +580,7 @@ export function openNickColorManager(port: ModalPort): void {
   const hint = document.createElement("div");
   hint.textContent =
     "Цвет применяется сразу; заметка — по «Сохранить» (или Ctrl+Enter), свой ник — по Enter. " +
-    "То же самое можно делать прямо в игре — кнопка ✎ на плитке игрока.";
+    "В игре откройте заметку на плитке игрока (на сенсорном экране — через «⋯»).";
   hint.style.cssText = "color:rgba(255,255,255,.45);font-size:11px;margin:10px 0 12px;";
 
   const closeBtn = document.createElement("button");
@@ -595,6 +601,7 @@ export function openNickColorManager(port: ModalPort): void {
   const offStream = port.onStreamChange?.(maskRows) ?? null;
   const offNotes = port.model.onNotesChanged(maskRows);
   const close = () => {
+    offViewport();
     offNotes();
     offStream?.();
     document.removeEventListener("keydown", onKey, true);
@@ -613,10 +620,11 @@ export function openNickColorManager(port: ModalPort): void {
   closeBtn.addEventListener("click", close);
   document.addEventListener("keydown", onKey, true);
   overlay.addEventListener("mousedown", (e) => {
-    if (e.target === overlay) close();
+    if (e.target === overlay && !window.matchMedia?.("(pointer: coarse)")?.matches) close();
   });
 
   modal.append(title, addWrap, list, myColors, hint, closeBtn);
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+  const offViewport = fitNoteDialog(overlay, modal);
 }

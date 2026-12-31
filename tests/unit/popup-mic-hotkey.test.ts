@@ -35,7 +35,8 @@ const env = vi.hoisted(() => {
     runtime: {
       id: "test",
       getManifest: vi.fn(() => ({ version: "9.1.0" })),
-      getURL: vi.fn((p: string) => `chrome-extension://test/${p}`),
+      getURL: vi.fn((p: string) => `moz-extension://test/${p}`),
+      getPlatformInfo: vi.fn(async () => ({ os: "mac" })),
       sendMessage: vi.fn(async () => undefined),
       onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
     },
@@ -44,7 +45,9 @@ const env = vi.hoisted(() => {
   return { browser, listeners, syncSet };
 });
 
-vi.mock("@core/env", () => ({ browser: env.browser, isStoreInstall: () => false }));
+vi.mock("@core/env", () => ({
+  browser: env.browser, isStoreInstall: () => false, isSafariExtension: () => false,
+}));
 vi.mock("@core/log", () => ({
   log: {
     debug: vi.fn(),
@@ -92,8 +95,21 @@ describe("сохранение изменений в попапе", () => {
   beforeAll(async () => {
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     await import("@popup/index");
-    document.dispatchEvent(new Event("DOMContentLoaded"));
-    await flush();
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      document.dispatchEvent(new Event("DOMContentLoaded"));
+      await flush();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  test("Firefox на Mac: приписка о микрофоне видна, настройки остаются настольными", () => {
+    const row = document.getElementById("mic_pin_firefox_row")!;
+    expect(row.style.display).toBe("");
+    expect(row.dataset.search).toBeUndefined();
+    expect(document.body.matches(".touch, .android")).toBe(false);
+    expect(document.getElementById("tile_buttons_collapsed")!.closest<HTMLElement>(".row")!.style.display).not.toBe("none");
   });
 
   test("смена порта не подтверждает пароль от предыдущего сервера", async () => {

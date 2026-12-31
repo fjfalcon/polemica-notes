@@ -57,6 +57,8 @@ import {
 } from "./player-notes/history-store";
 import { parseFlippedPlayers } from "./player-notes/flipped-players";
 import { syncCollapseState } from "./player-notes/collapse-toggle";
+import { TouchMenu } from "./player-notes/touch-menu";
+import { setPlayerMuted } from "./player-notes/media-mute";
 import {
   HIDDEN_PLAYERS_KEY,
   MUTED_PLAYERS_KEY,
@@ -332,6 +334,7 @@ class PlayerNotesManager {
   private profileIdByNick = new Map<string, string>();
   private readonly briefingPU = new BriefingFirstKilled(nick => this.noteUserId(nick), isLeagueRoom);
   private readonly crossoverDialog = new CrossoverDialog();
+  private readonly touchMenu = new TouchMenu();
   /**
    * Ники, чей id уже определён: без этого проход по плиткам (раз в 2 секунды)
    * дёргал бы резолв заново на каждом тике.
@@ -420,6 +423,7 @@ class PlayerNotesManager {
     // Страховка от пропущенного — безусловный редкий проход в интервале ниже.
     this.unsubscribers.push(
       watchLeagueRoom(() => {
+        this.touchMenu.check();
         if (!isLeagueRoom()) {
           this.crossoverDialog.check(false);
           this.briefingPU.clear();
@@ -631,10 +635,7 @@ class PlayerNotesManager {
     // расширение «ничего не делает», когда его выключили (§4 п.7).
     document
       .querySelectorAll<HTMLMediaElement>('video[data-pn-muted="true"], audio[data-pn-muted="true"]')
-      .forEach((v) => {
-        if (v.volume === 0) v.volume = 1;
-        delete v.dataset.pnMuted;
-      });
+      .forEach((v) => setPlayerMuted(v, false));
     // Скрытые камеры — по той же причине: display:none наш, сайт его не
     // снимет. До 9.54.0 видео оставалось скрытым и после выключения фичи.
     document.querySelectorAll<HTMLElement>('[data-polemica-hidden="true"]').forEach((v) => {
@@ -667,17 +668,6 @@ class PlayerNotesManager {
     this.updateAllTooltips();
   }
 
-  // ─────────── Заметки (storage.local, см. @core/notes-store) ───────────
-
-
-
-
-
-
-
-
-
-  /** userId игрока, если статистика его уже резолвила (иначе undefined). */
   /**
    * Порт модальных окон: диалоги живут отдельными модулями и получают ровно
    * то, чего им не хватает сверх модели данных.
@@ -1391,19 +1381,19 @@ class PlayerNotesManager {
     statsButton.dataset.username = username;
     statsButton.style.cssText = BUTTON_CIRCLE_CSS;
 
-    statsButton.addEventListener("click", async (e) => {
-      e.stopPropagation();
+    this.touchMenu.bind(statsButton, () => "Открыть профиль", async () => {
       if (!isLeagueRoom()) return;
-      const stats = this.stats.get(username);
-      if (stats && !stats.ratingUnavailable && stats.id) {
-        window.open(`https://polemicagame.com/profile/${stats.id}`, "_blank");
+      const id = validPlayerId(this.stats.idOf(username.toLowerCase()));
+      if (id !== undefined) {
+        window.open(`https://polemicagame.com/profile/${id}`, "_blank");
         return;
       }
       try {
         const player = await findRatingPlayer(username);
         if (!isLeagueRoom() || !statsButton.isConnected) return;
-        if (player) {
-          window.open(`https://polemicagame.com/profile/${player.user_id}`, "_blank");
+        const resolved = validPlayerId(this.stats.idOf(username.toLowerCase())) ?? validPlayerId(player?.user_id);
+        if (resolved !== undefined) {
+          window.open(`https://polemicagame.com/profile/${resolved}`, "_blank");
         } else {
           window.alert("Профиль не найден: нет данных рейтинга в топ-1000.");
         }
@@ -1455,7 +1445,7 @@ class PlayerNotesManager {
         <path d="M8 12L16 12M8 8L16 8M8 16L13 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     `;
-    noteButton.addEventListener("click", () => this.showNoteModal(username));
+    this.touchMenu.bind(noteButton, () => "Заметка", () => this.showNoteModal(username));
     this.applyButtonTheme(noteButton);
     this.updateNoteIndicator(noteButton, username);
     return noteButton;
@@ -1477,9 +1467,7 @@ class PlayerNotesManager {
     const sync = () => {
       this.syncRotateButton(btn, container);
     };
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+    this.touchMenu.bind(btn, () => btn.title, () => {
       const flipped = toggleFlipForPlayer(container as HTMLElement);
       // Запоминаем НАМЕРЕНИЕ игрока: сайт пересоздаёт video на каждой смене
       // фазы, и ensureFlipState вернёт переворот сам (просьба владельца).
@@ -1560,7 +1548,7 @@ class PlayerNotesManager {
     const el = document.createElement("div");
     el.textContent = text;
     el.style.cssText =
-      "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;" +
+      "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483600;" +
       `background:${isError ? "rgba(190,40,40,.95)" : "rgba(30,32,40,.95)"};color:#fff;` +
       "padding:8px 16px;border-radius:10px;font:13px system-ui,sans-serif;" +
       "box-shadow:0 8px 30px rgba(0,0,0,.45);pointer-events:none;";
@@ -1614,7 +1602,7 @@ class PlayerNotesManager {
         <path d="M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
       </svg>
     `;
-    button.addEventListener("click", () => {
+    this.touchMenu.bind(button, () => this.tileMedia.isHidden(username) ? "Показать камеру" : "Скрыть камеру", () => {
       const uname = username.toLowerCase();
       const videoEl = playerContainer.querySelector<HTMLElement>(SITE.playerVideo);
       if (!videoEl) return;
@@ -1643,9 +1631,7 @@ class PlayerNotesManager {
     btn.className = OWN.muteButton;
     btn.dataset.username = username;
     btn.style.cssText = BUTTON_PLAIN_CSS;
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+    this.touchMenu.bind(btn, () => this.tileMedia.isMuted(username) ? "Включить звук" : "Выключить звук у себя", () => {
       const uname = username.toLowerCase();
       this.tileMedia.toggleMute(uname);
       this.applyMuteState(container, username);
@@ -1692,9 +1678,7 @@ class PlayerNotesManager {
   /**
    * Применить/снять мьют на ВСЕХ media-элементах плитки игрока (не «на video» —
    * см. комментарий внутри). Идемпотентно: пишем только при отличии.
-   * dataset.pnMuted отмечает, что нулевую громкость поставили МЫ — без метки
-   * снятие мьюта трогало бы громкость, которую пользователь выкрутил в ноль
-   * сам средствами сайта.
+   * Исходное состояние каждого элемента хранит media-mute.
    */
   private applyMuteState(container: Element, username: string): void {
     // ВСЕ media-элементы плитки, а не video.player__video: при включённом
@@ -1708,15 +1692,7 @@ class PlayerNotesManager {
     // возвращается живьём, список в storage при этом не трогаем.
     const muteActive = this.settings.player_mute_enabled !== false;
     const wantMute = muteActive && this.tileMedia.isMuted(username);
-    media.forEach((el) => {
-      if (wantMute) {
-        if (el.volume !== 0) el.volume = 0;
-        if (el.dataset.pnMuted !== "true") el.dataset.pnMuted = "true";
-      } else if (el.dataset.pnMuted === "true") {
-        if (el.volume === 0) el.volume = 1;
-        delete el.dataset.pnMuted;
-      }
-    });
+    media.forEach((el) => setPlayerMuted(el, wantMute));
   }
 
   /** Добавить/убрать кнопку мьюта по настройке player_mute_enabled. */
@@ -1758,20 +1734,7 @@ class PlayerNotesManager {
             : "Нет данных о последних играх";
       this.showTooltip(tooltip, button);
     };
-    const load = async (): Promise<void> => {
-      const games = await this.history.getLastGames(username);
-      // Курсор мог уйти до ответа — скрытый тултип не трогаем (запись DOM
-      // будила бы наблюдатель вхолостую); следующий hover перерисует сам.
-      if (tooltip.dataset.pnShown !== "1") return;
-      tooltip.innerHTML =
-        games === null
-          ? "Не удалось загрузить историю игр"
-          : games.length > 0
-            ? this.formatGamesHistory(games)
-            : "Нет данных о последних играх";
-      // Содержимое сменилось — размер тоже, пересчитываем позицию.
-      this.showTooltip(tooltip, button);
-    };
+    const load = () => this.history.getLastGames(username).then(paintGames);
 
     button.addEventListener("mouseenter", () => {
       // Дорисовка «ПУ» по мере готовности разборов (п.4): пока тултип открыт,
@@ -1818,12 +1781,6 @@ class PlayerNotesManager {
     this.applyButtonTheme(button);
     return button;
   }
-
-  // ─────────── Модалка заметок ───────────
-
-
-  // ─────────── Менеджер цветов ников ───────────
-
 
   /**
    * Резолв ручного ввода «ник или id» в ключ записи.
@@ -1887,12 +1844,6 @@ class PlayerNotesManager {
       : "";
     return window.confirm(`Удалить свой цвет из палитры?${tail}`);
   }
-
-
-
-
-
-
   /**
    * userId игрока по нику. Порядок источников — от бесплатного к дорогому:
    * уже загруженная статистика → заметка на вечном ключе (`u:<id>`) → запрос
@@ -2048,7 +1999,8 @@ class PlayerNotesManager {
       // Пересечения — тем же принципом «заранее», но ночью и по одному.
       if (league) this.history.pumpWarm(names);
       tiles.forEach((el) => this.processElement(el, league));
-      this.crossoverDialog.check(league && this.settings.crossover_votes_enabled !== false && this.settings.btn_crossover_enabled !== false);
+      this.touchMenu.check();
+      this.crossoverDialog.check(league && this.settings.btn_crossover_enabled !== false, this.settings.crossover_votes_enabled !== false);
       applyTileAliases(this.aliases, this.model.keys); // свой ник — на всех плитках
       // Сайтовый список «Участники» — не плитки, обходится отдельно.
       this.applyParticipantColors();
@@ -2218,7 +2170,17 @@ class PlayerNotesManager {
       this.ensureRotateButton(iconsGroup, container, username);
       this.ensureMuteButton(iconsGroup, container, username);
     }
-    syncCollapseState(iconsGroup, this.collapseCtx);
+    syncCollapseState(iconsGroup, {
+      ...this.collapseCtx,
+      openMenu: group => this.touchMenu.open(group, username, this.modalPort, this.history, () => {
+        const stats = this.createTooltip(username);
+        stats.removeAttribute("style");
+        void this.loadPlayerStats(username);
+        return stats;
+      }, games => this.formatGamesHistory(games), () => void this.crossoverDialog.open(
+        group, username, () => this.history.getCrossover(username), this.modalPort, this.settings.crossover_votes_enabled !== false,
+      )),
+    });
     const hideButton = iconsGroup.querySelector<HTMLElement>(`.${OWN.hideVideoButton}`);
     if (hideButton) this.syncHideVideoButton(hideButton, username);
     // Пересоздание video-элемента сайтом сбрасывает volume и переворот.
@@ -2262,6 +2224,7 @@ class PlayerNotesManager {
   }
 
   private removeStatisticsElements(): void {
+    this.touchMenu.close();
     this.crossoverDialog.check(false);
     this.briefingPU.clear();
     // .pn-profile-note-btn обязана сниматься вместе с остальным: пережившая

@@ -53,6 +53,10 @@ export abstract class FloatingPanel {
    */
   private desiredBox: Box | null = null;
 
+  private get touch(): boolean {
+    return window.matchMedia?.("(pointer: coarse)")?.matches === true;
+  }
+
   constructor(opts: FloatingPanelOptions) {
     this.opts = {
       width: 320,
@@ -77,6 +81,7 @@ export abstract class FloatingPanel {
     registerOwnContainer(this.root);
     this.restoreBox();
     this.renderBody(this.body);
+    if (this.touch) this.clampToViewport();
     this.watchViewport();
     this.mounted = true;
     log.debug("panel", "mounted", this.opts.storageKey);
@@ -124,7 +129,7 @@ export abstract class FloatingPanel {
     const height = Math.min(Math.max(this.opts.minHeight, r.height), vh);
     const left = Math.min(Math.max(0, r.left), Math.max(0, vw - width));
     // Заголовок обязан остаться в пределах экрана: за него панель и таскают.
-    const top = Math.min(Math.max(0, r.top), Math.max(0, vh - 32));
+    const top = Math.min(Math.max(0, r.top), Math.max(0, vh - (this.touch ? height : 32)));
     const next = {
       width: `${Math.round(width)}px`,
       height: `${Math.round(height)}px`,
@@ -305,11 +310,12 @@ export abstract class FloatingPanel {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const r = root.getBoundingClientRect();
-      const keepX = Math.min(EDGE_KEEP_PX, r.width || EDGE_KEEP_PX);
+      const keepX = this.touch ? Math.min(vw, r.width) : Math.min(EDGE_KEEP_PX, r.width || EDGE_KEEP_PX);
+      const keepY = this.touch ? r.height : HEADER_KEEP_PX;
       const rawLeft = baseLeft + (latestX - startX);
       const rawTop = baseTop + (latestY - startY);
       const left = `${Math.round(Math.min(Math.max(keepX - (r.width || 0), rawLeft), vw - keepX))}px`;
-      const top = `${Math.round(Math.min(Math.max(0, rawTop), Math.max(0, vh - HEADER_KEEP_PX)))}px`;
+      const top = `${Math.round(Math.min(Math.max(0, rawTop), Math.max(0, vh - keepY)))}px`;
       if (root.style.left !== left) root.style.left = left;
       if (root.style.top !== top) root.style.top = top;
     };
@@ -353,6 +359,7 @@ export abstract class FloatingPanel {
     const onLostCapture = (e: PointerEvent) => finish(e, false);
     const onDown = (e: PointerEvent) => {
       if ((e.target as HTMLElement).closest("button")) return;
+      if (e.pointerType === "touch" && !e.isPrimary) return;
       finish(null, false);
       const r = root.getBoundingClientRect();
       pointerId = e.pointerId;
@@ -438,8 +445,8 @@ export abstract class FloatingPanel {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const r = root.getBoundingClientRect();
-      const maxW = Math.max(this.opts.minWidth, vw - r.left);
-      const maxH = Math.max(this.opts.minHeight, vh - r.top);
+      const maxW = this.touch ? vw - r.left : Math.max(this.opts.minWidth, vw - r.left);
+      const maxH = this.touch ? vh - r.top : Math.max(this.opts.minHeight, vh - r.top);
       if (dir !== "s") {
         const w = Math.min(maxW, Math.max(this.opts.minWidth, baseW + (latestX - startX)));
         const width = `${Math.round(w)}px`;
@@ -488,6 +495,7 @@ export abstract class FloatingPanel {
     const onCancel = (e: PointerEvent) => finish(e, false);
     const onLostCapture = (e: PointerEvent) => finish(e, false);
     const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "touch" && !e.isPrimary) return;
       e.preventDefault();
       finish(null, false);
       const r = root.getBoundingClientRect();

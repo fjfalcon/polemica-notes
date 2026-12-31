@@ -601,4 +601,5 @@ export type ExtMessage =
   | QueueGuardMsg
   | QueueGuardPingMsg
   | PostgameLiveQueryMsg
+  | { type: "postgame_auto_exit_supported" }
   | PostgameLiveProbeMsg;

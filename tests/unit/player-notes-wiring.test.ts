@@ -137,6 +137,127 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("сенсорное меню плитки", () => {
+  const toggle = () => document.querySelector<HTMLButtonElement>(".pn-collapse-button")!;
+  const item = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".pn-touch-menu button"))
+    .find(button => button.textContent === name);
+  beforeEach(() => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { value: vi.fn(), configurable: true });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    const tile = document.querySelector("#p1")!;
+    tile.innerHTML = `<div class="player__info"><span class="info__name">Игрок</span></div>`;
+    fire([rec({ target: document.body, added: [tile] })]);
+  });
+  afterEach(() => { Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal"); });
+
+  test("статистика по касанию без открытия профиля, смена режима закрывает её до следующего кадра", () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    expect(toggle().parentElement?.dataset.pnCollapsed).toBe("true");
+    toggle().click();
+    expect(item("Последние игры")).toBeTruthy();
+    expect(item("Пересечения")).toBeTruthy();
+    item("Статистика")!.click();
+    expect(document.querySelector("dialog [data-pn-stats]")?.textContent).toContain("Нет заметок");
+    expect(open).not.toHaveBeenCalled();
+    seam.league = false;
+    seam.modeChanged?.();
+    expect(document.querySelector("dialog")).toBeNull();
+    toggle().click();
+    expect(item("Статистика")).toBeUndefined();
+    expect(item("Последние игры")).toBeUndefined();
+    expect(item("Пересечения")).toBeUndefined();
+    expect(item("Заметка")).toBeTruthy();
+  });
+
+  test("пересадка перед касанием: не открываем заметку прежнего игрока", () => {
+    toggle().click();
+    document.querySelector(".info__name")!.textContent = "Другой";
+    item("Заметка")!.click();
+    expect(document.querySelector("dialog, .polemica-note-modal")).toBeNull();
+  });
+
+  test("другая вкладка уже скрыла камеру: прежняя кнопка не включает её обратно", () => {
+    const tile = document.querySelector("#p1")!;
+    const camera = document.createElement("div");
+    camera.className = "player__video-wrapper";
+    tile.append(camera);
+    playerNotesFeature.update!(ctx);
+    toggle().click();
+    const hide = item("Скрыть камеру")!;
+    expect(hide).toBeTruthy();
+    for (const [fn] of browserMock.storage.onChanged.addListener.mock.calls) {
+      if (browserMock.storage.onChanged.removeListener.mock.calls.some(([off]) => off === fn)) continue;
+      fn({ pn_hidden_players: { newValue: ["игрок"] } }, "local");
+    }
+    expect(document.querySelector("dialog")).toBeNull();
+    hide.click();
+    expect(camera.style.display).toBe("none");
+  });
+
+  test("iOS: игнорируемая громкость, отдельный звук, исходный muted камеры и очистка при disable", () => {
+    const tile = document.querySelector("#p1")!;
+    const media = document.createElement("div");
+    media.className = "player__video-wrapper";
+    const video = document.createElement("video");
+    video.muted = true;
+    const audio = document.createElement("audio");
+    for (const el of [video, audio]) Object.defineProperty(el, "volume", { get: () => 1, set: () => {} });
+    const quiet = document.createElement("audio");
+    quiet.volume = 0.3;
+    media.append(video, audio, quiet);
+    tile.append(media);
+    playerNotesFeature.update!(ctx);
+    toggle().click();
+    item("Выключить звук у себя")!.click();
+    expect(audio.muted).toBe(true);
+    expect(audio.dataset.pnMuted).toBe("true");
+    expect(quiet.volume).toBe(0);
+    playerNotesFeature.update!(ctx);
+    playerNotesFeature.disable();
+    expect(audio.muted).toBe(false);
+    expect(video.muted).toBe(true);
+    expect(quiet.volume).toBe(0.3);
+    expect(media.querySelector("[data-pn-muted]")).toBeNull();
+  });
+
+  test("клавиатура не открывается сама, поворот и изменение видимой области сохраняют ввод; disable снимает подписки", () => {
+    const viewport = Object.assign(new EventTarget(), { height: 600, offsetTop: 0, scale: 1 });
+    vi.stubGlobal("visualViewport", viewport);
+    toggle().click();
+    item("Заметка")!.click();
+    const overlay = document.querySelector<HTMLElement>(".polemica-note-modal")!;
+    const field = overlay.querySelector("textarea")!;
+    expect(document.activeElement).not.toBe(field);
+    field.focus();
+    field.value = "Черновик";
+    viewport.height = 190;
+    viewport.offsetTop = 42;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(overlay.style.height).toBe("190px");
+    expect(overlay.style.top).toBe("42px");
+    expect(field.value).toBe("Черновик");
+    playerNotesFeature.disable();
+    viewport.height = 500;
+    viewport.dispatchEvent(new Event("resize"));
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(overlay.style.height).toBe("190px");
+    expect(overlay.isConnected).toBe(false);
+  });
+
+  test("поздняя история не воскрешает закрытое окно, на компьютере снова доступен обычный ряд", async () => {
+    toggle().click();
+    item("Последние игры")!.click();
+    item("Закрыть")!.click();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(document.querySelector("dialog")).toBeNull();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    playerNotesFeature.update!(ctx);
+    expect(toggle().parentElement?.dataset.pnCollapsed).toBe("false");
+    expect(toggle().dataset.pnTouch).toBeUndefined();
+  });
+});
+
 describe("проводка PERF-1", () => {
   const qsa = () => vi.spyOn(document, "querySelectorAll");
 
@@ -984,6 +1105,20 @@ describe("промах резолва id повторяется после па�
   }
 
   const seated = [{ players: [{ username: "Gamma", id: 55, mmr: 1500 }] }];
+
+  test("первый клик без наведения открывает профиль по известному id вне топ-1000", async () => {
+    try {
+      const pass = await start();
+      const open = vi.fn();
+      vi.stubGlobal("open", open);
+      site.games = seated;
+      await pass();
+      document.querySelector<HTMLElement>(".stats-button")!.click();
+      expect(open).toHaveBeenCalledWith("https://polemicagame.com/profile/55", "_blank");
+    } finally {
+      localGet().mockImplementation(async () => ({}));
+    }
+  });
 
   test("id, появившийся после паузы, показывает заметку без перезагрузки", async () => {
     try {

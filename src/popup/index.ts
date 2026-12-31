@@ -9,7 +9,7 @@
  *  • OBS-команды — sendRuntime({type:"obs_command", ...}); события — onMessage.
  *  • chrome.* → browser.*, console.* → log.*.
  */
-import { browser, isStoreInstall } from "@core/env";
+import { browser, isSafariExtension, isStoreInstall } from "@core/env";
 import { readPostgameMode, readQueueInterval } from "@shared/postgame-mode";
 import { STORE_UPDATE_READY_KEY, readyFrom, versionNewer } from "@shared/store-update";
 import { isGameRoomPath } from "@shared/routes";
@@ -467,19 +467,45 @@ document.addEventListener("DOMContentLoaded", () => {
   // Firefox на macOS: «Брать только выбранный микрофон» там отключена — с ней
   // игрока переставали слышать (см. isFirefoxOnMac). Приписка стоит
   // подопцией прямо под тумблером и участвует в поиске.
-  showFirefoxMacMicNote(document, currentBrowserSigns(browser.runtime));
+  const signs = currentBrowserSigns(browser.runtime);
+  showFirefoxMacMicNote(document, signs);
 
-  // Сторовую установку обновляет браузер, и баннера о версиях у неё больше
-  // нет (решение владельца 09.08.2026). Тумблер, который ничего не включает,
-  // — обещание впустую: убираем его и объясняем, почему.
+  const safari = isSafariExtension();
+  const touch = window.matchMedia?.("(pointer: coarse)")?.matches === true;
+  const hideRow = (id: string) => {
+    const row = $(id)?.closest<HTMLElement>(".row");
+    if (!row) return;
+    row.style.display = "none";
+    row.dataset.search = "off";
+  };
+  if (touch) {
+    document.body.classList.add("touch");
+    hideRow("tile_buttons_collapsed");
+  }
+  // Попап Firefox для Android занимает отдельную вкладку, в том числе
+  // при подключённой мыши. Выбор вкладки игры остаётся за tabs.query.
+  if (signs.extensionUrl?.startsWith("moz-extension:")) {
+    void browser.runtime.getPlatformInfo().then(({ os }) => {
+      if (os !== "android") return;
+      document.body.classList.add("android");
+      hideRow("postgame_skip_confirm_enabled");
+      const hint = $("postgame_requeue_enabled")?.closest(".row")?.querySelector(".hint");
+      if (hint) hint.textContent = "После игры, выбытия или в режиме зрителя. В Firefox для Android выход из матча подтверждаете вы.";
+    }).catch(() => undefined);
+  }
+  // Сторовую установку обновляет браузер: убираем тумблер и объясняем, почему.
   if (isStoreInstall()) {
-    const row = $("update_notify_row");
-    if (row) {
-      row.style.display = "none";
-      // И из поиска по настройкам: строки нет — находить нечего.
-      row.dataset.search = "off";
-    }
+    hideRow("update_notify_row");
     const note = $("store_update_note");
+    if (safari) {
+      document.body.classList.add("safari");
+      // Контролы остаются для сохранения диффа и переноса настроек между браузерами.
+      hideRow("queue_background_warning_enabled");
+      hideRow("check_update_now");
+      verEl?.removeAttribute("href");
+      verEl?.removeAttribute("title");
+      if (note) note.textContent = "Обновляйте приложение Polemica Notes через App Store или TestFlight.";
+    }
     if (note) note.style.display = "";
   }
 
@@ -553,7 +579,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const checkUpdateBtn = $<HTMLButtonElement>("check_update_now");
-  if (checkUpdateBtn) {
+  if (checkUpdateBtn && !safari) {
     checkUpdateBtn.addEventListener("click", async () => {
       const current = browser.runtime.getManifest().version;
       checkUpdateBtn.disabled = true;
@@ -745,12 +771,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const box = document.createElement("div");
       box.style.cssText =
         "background:#1e1f26;color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:10px;" +
-        "padding:14px;max-width:320px;font:12px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);";
+        "padding:14px;max-width:320px;max-height:100%;overflow:auto;font:12px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);";
       const msg = document.createElement("div");
       msg.textContent = text;
       msg.style.cssText = "white-space:pre-line;margin-bottom:12px;";
       const row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+      row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;";
       const mk = (label: string, primary: boolean) => {
         const b = document.createElement("button");
         b.textContent = label;

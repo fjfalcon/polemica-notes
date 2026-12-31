@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
         :root {
             --bg: #0f1420;
@@ -76,6 +77,26 @@
         }
         .tab:hover { color: var(--text); }
         .tab.active { color: var(--text); background: var(--panel); }
+        body.touch { max-width: 100vw; max-height: min(580px, 100dvh); }
+        body.android { width: min(100%, 640px); height: 100dvh; max-height: none; margin: 0 auto; }
+        :is(.touch, .android) .tabs { overflow-x: auto; }
+        :is(.touch, .android) .tab { min-height: 44px; padding-inline: 8px; }
+        :is(.touch, .android) .hdr { padding: 8px; gap: 5px; }
+        :is(.touch, .android) .hdr-tilt { padding: 8px 10px; }
+        :is(.touch, .android) :is(.btn, .btn-key, .hdr-tilt, .inp, .sel, .search-hit) { min-height: 40px; }
+        :is(.touch, .android) :is(.inp, .sel) { font-size: 16px; max-width: 100%; }
+        :is(.touch, .android) .switch { height: 40px; }
+        :is(.touch, .android) .slider { inset-block: 9px; }
+        :is(.touch, .android) .row { flex-wrap: wrap; padding-block: 5px; }
+        :is(.touch, .android) .row > span:first-child { min-width: min(135px, 100%); overflow-wrap: anywhere; }
+        :is(.touch, .android) .btn-row { flex-wrap: wrap; }
+        @media (max-width: 500px) and (min-height: 500px) {
+            .android .tabs { display: grid; grid-template-columns: repeat(4, 1fr); }
+            .android .tab { padding-inline: 2px; border-radius: 8px; }
+        }
+        @media (max-height: 360px) {
+            body:is(.touch, .android) { overflow-y: auto; display: block; height: auto; }
+        }
 
         /* Панели */
         .panels { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px; background: var(--panel); }

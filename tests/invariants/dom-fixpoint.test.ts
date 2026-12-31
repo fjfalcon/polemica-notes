@@ -96,6 +96,7 @@ vi.mock("@core/polemica-api", async (importOriginal) => {
 // ВАЖНО: @core/dom НЕ мокается — конвейер настоящий.
 import { domObserver, onDomChange, paintNickEl } from "@core/dom";
 import { setNickAlias, watchAliasText } from "@content/features/player-notes/nick-alias";
+import { syncCollapseState } from "@content/features/player-notes/collapse-toggle";
 import { log } from "@core/log";
 import { getOwnUserId } from "@core/own-user";
 import { fetchActiveGames, fetchRoleBreakdown } from "@core/polemica-api";
@@ -199,6 +200,30 @@ afterEach(() => {
   syncProfileCrossoverRoute(null);
   syncProfileMmrRoute(null);
   vi.useRealTimers();
+});
+
+test("сенсорная плитка: переключение между меню и рядом кнопок сходится", async () => {
+  const group = document.createElement("div");
+  group.append(document.createElement("button"));
+  document.body.append(group);
+  let touch = true;
+  vi.stubGlobal("matchMedia", () => ({ matches: touch }));
+  const paint = () => syncCollapseState(group, {
+    isCollapsed: () => false, onToggle: vi.fn(), themeButton: vi.fn(), openMenu: vi.fn(),
+  });
+  const off = onDomChange(paint);
+  try {
+    paint();
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(group.querySelector("[data-pn-touch]")).not.toBeNull();
+    touch = false;
+    paint();
+    expect((await driveToFixpoint()).settled).toBe(true);
+    expect(group.dataset.pnCollapsed).toBe("false");
+  } finally {
+    off();
+    vi.unstubAllGlobals();
+  }
 });
 
 test("Градиент: эмодзи и свой ник не зацикливают наблюдатель и не меняют ключ заметки", async () => {

@@ -20,8 +20,8 @@ function detectCtx(): string {
   try {
     if (typeof document === "undefined") return "bg"; // service worker (Chrome)
     const p = location.protocol;
-    if (!p.startsWith("moz-extension") && !p.startsWith("chrome-extension")) return "content";
-    // В Firefox фон — обычная скрытая страница с document, и раньше он писал
+    if (!["moz-extension:", "chrome-extension:", "safari-web-extension:"].includes(p)) return "content";
+    // В Firefox и Safari фон — скрытая страница с document, и раньше он писал
     // в тот же ключ, что и popup: логи затирали друг друга.
     const path = location.pathname;
     if (path.includes("background")) return "bg";
