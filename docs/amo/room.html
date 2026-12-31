@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polemica Notes — offline review</title>
+<link rel="stylesheet" href="/notes.css">
+<style>
+  body { margin: 6vw; background: #11182a; color: white; font: 16px/1.5 system-ui; }
+  main { max-width: 40em; margin: auto; }
+  .player { position: relative; margin: 2rem auto; background: #203050; border-radius: 12px; }
+  .player__video-wrapper { height: 150px; }
+  .player__botleftmenu { display: flex; flex-direction: column; align-items: flex-start; padding: 1rem; }
+</style>
+<main>
+  <h1>Polemica Notes</h1>
+  <p>Offline demo with a fictional player. Click the note button on the tile, or use <b>⋯ → Заметка</b> on touch screens. Enter sample text, click <b>Сохранить и закрыть</b> (save and close), then reopen the note.</p>
+  <p>Notes live in memory until reload. No real account, camera, microphone, game server or background extension is connected.</p>
+  <div class="game-info-block">Demo room <span class="game-id">#11</span></div>
+  <div class="players">
+    <div class="player">
+      <div class="player__video-wrapper"></div>
+      <div class="player__botleftmenu">
+        <div class="player__info"><span class="info__name">DemoPlayer</span></div>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+  // Only the environment is simulated. The UI below uses the submitted content.js and CSS.
+  const eventStub = () => ({ addListener() {}, removeListener() {} });
+  const area = data => ({
+    async get(q) { return structuredClone({ ...(q && typeof q === "object" ? q : {}), ...data }); },
+    async set(o) { Object.assign(data, structuredClone(o)); },
+    async remove(keys) { for (const key of [keys].flat()) delete data[key]; },
+  });
+  const local = { playerNotes: Object.create(null), pn_notes_migrated_v1: true };
+  window.chrome = window.browser = {
+    runtime: {
+      id: "demo", getURL: p => "moz-extension://demo/" + p, getManifest: () => ({version: "0.0"}),
+      onMessage: eventStub(),
+      async sendMessage(m) {
+        if (m.type === "notes_apply_ops") {
+          for (const op of m.ops) local.playerNotes[op.key] = op.record;
+          return { ok: true, truncated: 0, skipped: 0, notes: structuredClone(local.playerNotes) };
+        }
+      },
+    },
+    storage: { local: area(local), sync: area({}), session: area({}), onChanged: eventStub() },
+    tabs: { async query() { return []; }, async sendMessage() {} },
+  };
+  window.fetch = async url => Response.json(String(url).includes("/api/games") ? [{ gameId: 11, gameMode: "league" }] : []);
+</script>
+<script src="/content.js"></script>
+</html>

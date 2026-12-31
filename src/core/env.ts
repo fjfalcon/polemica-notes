@@ -19,20 +19,14 @@ export function isSafariExtension(): boolean {
 }
 
 /**
- * Установлено ли расширение из магазина (Chrome Web Store и его зеркала в
- * Яндекс.Браузере/Opera/Edge). Стор при раздаче добавляет в манифест
- * update_url — у распакованной версии и у нашего самоподписанного Firefox-xpi
- * его нет. Для стора обновления доставляет сам браузер, поэтому проверка
- * обновлений должна вести себя иначе (см. update-notify и попап). У Safari
- * нет update_url; даже для временной установки ZIP с GitHub не подходит.
- *
- * ВНИМАНИЕ: если когда-нибудь выйдем в каталог AMO (listed), такие установки
- * тоже будут без update_url — Firefox обновляет их сам, и этот детект их
- * ошибочно посчитает самораздачей. Понадобится отдельный признак.
+ * Нужна ли установка обновлений средствами браузера / магазина.
+ * Firefox без gecko.update_url ищет в AMO и обновления подписанного XPI
+ * с GitHub. Для временных установок Firefox и Safari баннер тоже не нужен.
+ * В Chromium магазин добавляет update_url при установке.
  */
 export function isStoreInstall(): boolean {
   try {
-    return isSafariExtension() || Boolean(
+    return isSafariExtension() || browser.runtime.getURL("").startsWith("moz-extension:") || Boolean(
       (browser.runtime.getManifest() as { update_url?: string }).update_url,
     );
   } catch {

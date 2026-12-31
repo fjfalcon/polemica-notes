@@ -97,6 +97,7 @@ export type StoreUpdateReply = { ok: true } | { ok: false; reason: "no_update" |
  */
 export async function requestStoreUpdate(): Promise<StoreUpdateReply> {
   try {
+    if (browser.runtime.getURL("")?.startsWith("moz-extension:")) return { ok: false, reason: "no_update" };
     const ready = await readReady();
     if (!ready || !versionNewer(ready.version, browser.runtime.getManifest().version)) {
       return { ok: false, reason: "no_update" };
@@ -149,6 +150,9 @@ export async function reconcileStoreUpdate(): Promise<void> {
 
 /** Регистрация слушателей — синхронно на верхнем уровне фона (MV3). */
 export function installStoreUpdate(): void {
+  // Firefox сам применяет обновления AMO. Не откладываем их обработчиком
+  // Chrome: на Android tabs.query не всегда видит открытую игровую комнату.
+  if (browser.runtime.getURL("")?.startsWith("moz-extension:")) return;
   const ev = (browser.runtime as { onUpdateAvailable?: { addListener(cb: (d: { version: string }) => void): void } })
     .onUpdateAvailable;
   if (!ev) return;

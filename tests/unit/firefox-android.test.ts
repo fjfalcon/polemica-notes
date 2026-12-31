@@ -50,10 +50,15 @@ test("Firefox Android: сенсорный попап без автофокуса
     expect(row("postgame_skip_confirm_enabled").style.display).toBe("none");
     expect(row("postgame_skip_confirm_enabled").dataset.search).toBe("off");
     expect(row("postgame_requeue_enabled").textContent).toContain("подтверждаете вы");
-    for (const id of ["queue_background_warning_enabled", "update_check_enabled", "check_update_now", "export_notes", "import_notes"]) {
+    for (const id of ["queue_background_warning_enabled", "export_notes", "import_notes"]) {
       expect(row(id).style.display, id).not.toBe("none");
     }
-    expect(document.getElementById("popup_version")!.hasAttribute("href")).toBe(true);
+    for (const id of ["update_check_enabled", "check_update_now"]) {
+      expect(row(id).style.display, id).toBe("none");
+      expect(row(id).dataset.search, id).toBe("off");
+    }
+    expect(document.getElementById("store_update_note")!.textContent).toContain("Firefox Add-ons");
+    expect(document.getElementById("popup_version")!.hasAttribute("href")).toBe(false);
   } finally {
     vi.unstubAllGlobals();
   }

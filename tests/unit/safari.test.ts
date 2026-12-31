@@ -28,7 +28,7 @@ import { queueGuardFeature, syncQueueGuardRoute } from "@content/features/queue-
 
 test.each([
   ["safari-web-extension", false, true, true],
-  ["moz-extension", false, false, false],
+  ["moz-extension", false, false, true],
   ["chrome-extension", false, false, false],
   ["chrome-extension", true, false, true],
 ] as const)("%s, update_url=%s: обновления и предупреждение очереди", (scheme, store, safari, managed) => {

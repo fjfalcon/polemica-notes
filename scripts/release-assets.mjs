@@ -1,20 +1,14 @@
 #!/usr/bin/env node
 /**
- * Готовит ВСЕ файлы релиза: собирает оба таргета, пакует zip и подписывает
- * XPI для Firefox.
+ * Локальная часть релиза: оба ZIP, исходники и материалы для AMO.
+ * Загрузка listed публикует расширение, поэтому выполняется отдельно.
  *
  * Подпись обязательна с 8.1.56: временная установка в Firefox стирает
  * настройки и заметки при каждом закрытии браузера (см. AGENTS.md §2б).
  * Раньше этот шаг делался руками и его легко было забыть — тогда
  * пользователи Firefox получали релиз, который «слетает».
  *
- * Ключи AMO берутся из окружения (WEB_EXT_API_KEY / WEB_EXT_API_SECRET):
- *   source ~/.config/polemica-notes/amo.env && npm run release:assets
- *
- * Без ключей скрипт НЕ падает молча: zip-и собираются, а про пропущенную
- * подпись он говорит явно и выходит с ненулевым кодом — чтобы релиз без
- * .xpi нельзя было выложить по невнимательности. Осознанный пропуск:
- * `npm run release:assets -- --skip-sign`.
+ * После одобрения: npm run amo:collect, затем npm run release:check.
  */
 import { execFileSync } from "node:child_process";
 import { fileSha256, treeSha256 } from "./dist-digest.mjs";
@@ -24,7 +18,6 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
-const skipSign = process.argv.includes("--skip-sign");
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: root, stdio: "inherit", ...opts });
@@ -40,7 +33,7 @@ async function readVersion() {
   // package-lock отставал на 45 версий и никто не замечал (ревью 27.08.2026).
   try {
     const lock = JSON.parse(await fs.readFile(path.join(root, "package-lock.json"), "utf8"));
-    if (lock.version && lock.version !== pkg.version) {
+    if (lock.version !== pkg.version || lock.packages?.[""]?.version !== pkg.version) {
       throw new Error(
         `версии разошлись: package-lock.json ${lock.version} ≠ package.json ${pkg.version} (npm i)`,
       );
@@ -118,10 +111,25 @@ async function main() {
     console.warn("\n⚠ docs/review-ledger.md отсутствует — леджер волн не ведётся.\n");
   }
 
-  const assets = [
-    await zipTarget("chrome", "polemica-chrome.zip"),
-    await zipTarget("firefox", "polemica-firefox.zip"),
+  await zipTarget("chrome", "polemica-chrome.zip");
+  await zipTarget("firefox", "polemica-firefox.zip");
+  // Только отслеживаемые исходники расширения и явный список файлов
+  // сборки/демо. Не передаём историю сайта, данные матчей или секреты.
+  const source = path.join(dist, "polemica-source.zip");
+  const src = execFileSync("git", ["ls-files", "-z", "--", "src"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean);
+  const files = [
+    ...src, "package.json", "package-lock.json", "tsconfig.json", "tsup.config.ts", "LICENSE",
+    "scripts/assemble.mjs", "scripts/smoke-direct-bundle.mjs", "scripts/review-room.mjs",
+    "docs/amo/room.html", "vitest.config.ts", "tests/setup/no-network.ts",
+    "tests/helpers/first-night-match.ts", "tests/unit/player-notes-wiring.test.ts",
+    "tests/unit/notes-store.test.ts", "tests/unit/firefox-android.test.ts",
   ];
+  for (const f of [...files, "docs/amo/BUILD.md"]) {
+    if (!(await fs.lstat(path.join(root, f))).isFile()) throw new Error(`Not a regular file: ${f}`);
+  }
+  run("zip", ["-qX", source, ...files]);
+  run("zip", ["-qXj", source, "docs/amo/BUILD.md"]);
 
   // Штамп gated-прогона — ПОСЛЕ упаковки и С ДАЙДЖЕСТАМИ БАЙТОВ (ревью
   // 26.08.2026, хвост №1): verify-dist пересчитывает sha256 zip'а и дерева
@@ -139,6 +147,7 @@ async function main() {
         chromeZipSha256: fileSha256(path.join(dist, "polemica-chrome.zip")),
         firefoxZipSha256: fileSha256(path.join(dist, "polemica-firefox.zip")),
         firefoxTreeSha256: treeSha256(path.join(dist, "firefox")),
+        sourceSha256: fileSha256(source),
       },
       null,
       2,
@@ -146,52 +155,8 @@ async function main() {
   );
   if (dirty) console.warn("\n⚠ Рабочее дерево грязное: артефакт собран с незакоммиченными правками.\n");
 
-  if (skipSign) {
-    console.log("\n⚠ Подпись пропущена (--skip-sign): Firefox-пользователи получат только zip.\n");
-  } else if (!process.env.WEB_EXT_API_KEY || !process.env.WEB_EXT_API_SECRET) {
-    console.error(
-      "\n✖ Нет ключей AMO. Подпись пропущена, .xpi НЕ собран.\n" +
-        "  source ~/.config/polemica-notes/amo.env && npm run release:assets\n",
-    );
-    process.exitCode = 1;
-  } else {
-    const signedDir = path.join(dist, "signed");
-    // Чистим: web-ext складывает сюда все прошлые версии, и glob ниже мог бы
-    // подобрать .xpi от предыдущего релиза.
-    await fs.rm(signedDir, { recursive: true, force: true });
-    run("npx", ["web-ext", "sign", "-s", "dist/firefox", "-a", "dist/signed", "--channel", "unlisted"]);
-
-    const xpi = (await fs.readdir(signedDir)).find((f) => f.endsWith(".xpi"));
-    if (!xpi) throw new Error("web-ext отработал, но .xpi не найден");
-    // Имя от web-ext — со служебным хешем; для релиза даём человеческое.
-    const target = path.join(dist, `polemica-notes-firefox-${version}.xpi`);
-    await fs.copyFile(path.join(signedDir, xpi), target);
-    // Дозапись хэша подписанного XPI в штамп: подпись идёт ПОСЛЕ записи
-    // штампа, а след полного набора артефактов должен быть в одном месте.
-    const stampPath = path.join(dist, ".gate-stamp.json");
-    const stamp = JSON.parse(await fs.readFile(stampPath, "utf8"));
-    stamp.xpiSha256 = fileSha256(target);
-    await fs.writeFile(stampPath, JSON.stringify(stamp, null, 2));
-    assets.push(target);
-  }
-
-  console.log("\n✓ Файлы релиза:");
-  for (const a of assets) console.log("  " + path.relative(root, a));
-  const hasXpi = assets.some((a) => a.endsWith(".xpi"));
-  if (!hasXpi) {
-    // Команду релиза без XPI НЕ печатаем: скопировать её и уехать без
-    // подписи слишком легко (ревью 26.08.2026, хвост №2 шестой волны).
-    console.error(
-      "\n✖ XPI отсутствует — команда релиза не напечатана. Подпиши (amo.env) и повтори.\n",
-    );
-    process.exitCode = 1;
-    return;
-  }
-  console.log(
-    `\nДальше (release:check встроен в команду — REL26-2):\n  npm run release:check && gh release create v${version} ${assets
-      .map((a) => path.relative(root, a))
-      .join(" ")} --title "…" -F -\n`,
-  );
+  console.log(`\n✓ ${version}: два ZIP и dist/polemica-source.zip. В AMO ничего не отправлено.`);
+  console.log("До отправки: npm run amo:check. После одобрения: npm run amo:collect и npm run release:check.");
 }
 
 main().catch((e) => {

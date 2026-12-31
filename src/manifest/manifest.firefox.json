@@ -1,4 +1,5 @@
 {
+  "incognito": "not_allowed",
   "background": {
     "scripts": [
       "background.js"
@@ -7,9 +8,9 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "polemica-notes@polemicagame",
-      "strict_min_version": "121.0",
+      "strict_min_version": "140.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": ["websiteContent", "websiteActivity", "personallyIdentifyingInfo", "authenticationInfo"]
       }
     },
     "gecko_android": {

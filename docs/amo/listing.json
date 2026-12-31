@@ -1,0 +1,28 @@
+{
+  "slug": "polemica-notes",
+  "default_locale": "ru",
+  "name": { "ru": "Polemica Notes", "en-US": "Polemica Notes" },
+  "summary": {
+    "ru": "Неофициальное расширение для polemicagame.com: заметки об игроках, статистика, цветные ники, пауза, мьют и разбор матчей.",
+    "en-US": "Unofficial tools for polemicagame.com: player notes, colored names, stats, local mute, pause and post-game reviews."
+  },
+  "description": {
+    "ru": "Polemica Notes добавляет инструменты на страницы polemicagame.com. На компьютере кнопки находятся на плитке игрока, на сенсорном экране откройте меню «⋯».\n\n• Записывайте заметки и отмечайте игроков цветом. Если известен ID игрока, заметка сохранится при смене ника.\n• В Лиге смотрите статистику игрока, последние игры и ваши общие матчи.\n• Разбирайте завершённые партии по дням: голосования, проверки и выбытия.\n• Ставьте игру на паузу клавишей F8, переворачивайте изображение с камеры и регулируйте звук отдельных игроков у себя.\n• При поиске игры расширение по умолчанию подтверждает найденную игру и пропускает стартовый экран. Это можно отключить. Доступны предупреждения о выпадении из очереди и возврат в поиск. На Android выход из матча подтверждаете вы.\n• Для стрима можно скрывать или визуально подменять роль на своём экране, управлять сценами и записью OBS Studio и читать чат Twitch.\n\nРасширение бесплатно. Для игры нужен аккаунт Polemica. Поимённый список «Кто в очереди» требует платной подписки Pro на сайте и кратковременного входа в очередь. Без Pro доступны счётчики.\n\nЗаметки и палитра хранятся в браузере. Для переноса используйте «Ещё» → «Бэкап настроек и заметок». Настройки могут синхронизироваться средствами браузера. Интерфейс на русском языке.\n\nДля статистики и игровых действий расширение обращается к Polemica с ID игроков и матчей, данными сессии и командами поиска. При включении интеграций Twitch получает имя канала, локальный OBS — данные авторизации и команды управления. У расширения нет собственного сервера, рекламы или аналитики.\n\n[Политика конфиденциальности](https://github.com/fjfalcon/polemica-notes/blob/main/docs/privacy-policy.md) · [Поддержка](https://github.com/fjfalcon/polemica-notes/issues)",
+    "en-US": "Polemica Notes adds Russian-language controls to polemicagame.com. Use the buttons on a player tile or tap ⋯ on a touch screen.\n\n• Write notes, color names and review completed games by day. League rooms also show player statistics and past games.\n• Pause with F8, rotate a camera view or mute a player locally.\n• Automatic match acceptance and skipping the start screen are on by default and can be disabled. Queue alerts and requeue controls are available. Android requires manual confirmation to leave a match.\n• Streamers can hide or replace the displayed role locally, control OBS Studio scenes and recording, and read Twitch chat.\n\nThe extension is free. Playing requires a Polemica account. Viewing queue members requires the site's paid Pro subscription and briefly joining a queue. Counts are available without Pro.\n\nPlayer notes and colors stay in your browser. You can export and import a local backup. Settings may sync through the browser. The extension sends player and match IDs, session information and game commands to Polemica for statistics and gameplay. Optional integrations send the channel name to Twitch and authentication responses and control commands to local OBS. No developer-operated backend, analytics or ads.\n\n[Privacy policy (Russian)](https://github.com/fjfalcon/polemica-notes/blob/main/docs/privacy-policy.md) · [Support](https://github.com/fjfalcon/polemica-notes/issues)"
+  },
+  "homepage": {
+    "ru": "https://github.com/fjfalcon/polemica-notes",
+    "en-US": "https://github.com/fjfalcon/polemica-notes"
+  },
+  "requires_payment": true,
+  "categories": ["games-entertainment"],
+  "version": {
+    "license": "MPL-2.0",
+    "compatibility": ["firefox", "android"],
+    "release_notes": {
+      "ru": "Обновления проверяет Firefox. С версии 10.14.1 нужен Firefox 140+ на компьютере или 153+ на Android. При обновлении подтвердите декларацию данных для работы с игровым сайтом. Новых сетевых сервисов нет. Приватные окна отключены. Не удаляйте прежнюю установку: ID расширения сохранён.",
+      "en-US": "Firefox manages updates. Requires Firefox 140+ on desktop or 153+ on Android. Review the new data permissions when updating. No new network services. Private windows are disabled. Keep your existing installation to preserve local notes."
+    },
+    "approval_notes": "Independent third-party extension, Russian UI. See BUILD.md in the source ZIP. Run npm ci --no-audit --no-fund and npm run build:firefox. Compare dist/firefox. Signed out: allow site access, open https://polemicagame.com/match/673463 and find the added Вид разбора selector. Try the popup backup controls under Ещё. Live rooms require a third-party account. Polemica's terms (§2.1.4, https://polemicagame.com/doc/tos.pdf) prohibit sharing accounts or creating multiple accounts, so we cannot provide a shared login. Run npm run review:room and open the printed loopback URL to exercise the shipped content script and note UI with a simulated player, mocked APIs and in-memory storage. npm test runs offline checks. The demo is source-only. The add-on itself is free; the site's optional Pro subscription is needed to see named queue members. It reads site data and uses site session cookies and IDs for statistics and game requests. Optional read-only Twitch IRC and local OBS control are off by default. Page scripts are bundled locally. No developer backend or telemetry."
+  }
+}

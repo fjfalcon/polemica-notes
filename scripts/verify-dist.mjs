@@ -4,7 +4,7 @@
  * версии, что package.json — иначе в стор/на подпись уедет СТАРАЯ сборка
  * («поднял версию, забыл пересобрать»). Гейт release:assets это гарантирует
  * для своего прогона; этот скрипт закрывает запуск publish:chrome /
- * sign:firefox мимо него.
+ * передачи файлов в AMO мимо него.
  *
  * Использование: node scripts/verify-dist.mjs chrome-zip | firefox
  */
@@ -37,13 +37,13 @@ if (target === "chrome-zip") {
   const mf = path.join(root, "dist/firefox/manifest.json");
   if (!fs.existsSync(mf)) fail("dist/firefox/manifest.json отсутствует");
   got = JSON.parse(fs.readFileSync(mf, "utf8")).version;
-} else if (target === "release") {
+} else if (target === "release" || target === "amo") {
   // Финальный preflight перед gh release: ВСЕ артефакты против штампа —
   // подмена файла между release:assets и ручным gh release create ловится
   // (ревью 26.08.2026, хвост №2 шестой волны).
   got = want; // версии сверяются ниже штампом и manifest-проверками таргетов
 } else {
-  fail(`неизвестный таргет «${target}» (chrome-zip | firefox | release)`);
+  fail(`неизвестный таргет «${target}» (chrome-zip | firefox | amo | release)`);
 }
 
 if (got !== want) fail(`версия артефакта ${got} ≠ package.json ${want} — артефакт устарел`);
@@ -80,15 +80,19 @@ if (target === "chrome-zip") {
     fail("dist/firefox изменился после gated-прогона (build мимо гейта?) — пересобери");
   }
 }
-if (target === "release") {
+if (target === "amo" || target === "release") {
+  if (stamp.dirty || execFileSync("git", ["status", "--porcelain"], { cwd: root }).length) {
+    fail("для AMO и GitHub нужны чистое дерево и сборка из коммита");
+  }
   const checks = [
     ["dist/polemica-chrome.zip", stamp.chromeZipSha256],
     ["dist/polemica-firefox.zip", stamp.firefoxZipSha256],
-    [`dist/polemica-notes-firefox-${want}.xpi`, stamp.xpiSha256],
+    ["dist/polemica-source.zip", stamp.sourceSha256],
   ];
+  if (target === "release") checks.push([`dist/polemica-notes-firefox-${want}.xpi`, stamp.xpiSha256]);
   for (const [rel, expected] of checks) {
     const p = path.join(root, rel);
-    if (!expected) fail(`${rel}: в штампе нет хэша — прогони release:assets (с подписью)`);
+    if (!expected) fail(`${rel}: нет хэша; подписанный XPI забирается через npm run amo:collect`);
     if (!fs.existsSync(p)) fail(`${rel} отсутствует`);
     if (fileSha256(p) !== expected) fail(`${rel} изменился после gated-прогона — пересобери`);
   }

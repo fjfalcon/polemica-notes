@@ -471,6 +471,7 @@ document.addEventListener("DOMContentLoaded", () => {
   showFirefoxMacMicNote(document, signs);
 
   const safari = isSafariExtension();
+  const firefox = signs.extensionUrl?.startsWith("moz-extension:");
   const touch = window.matchMedia?.("(pointer: coarse)")?.matches === true;
   const hideRow = (id: string) => {
     const row = $(id)?.closest<HTMLElement>(".row");
@@ -484,7 +485,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   // Попап Firefox для Android занимает отдельную вкладку, в том числе
   // при подключённой мыши. Выбор вкладки игры остаётся за tabs.query.
-  if (signs.extensionUrl?.startsWith("moz-extension:")) {
+  if (firefox) {
     void browser.runtime.getPlatformInfo().then(({ os }) => {
       if (os !== "android") return;
       document.body.classList.add("android");
@@ -497,13 +498,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (isStoreInstall()) {
     hideRow("update_notify_row");
     const note = $("store_update_note");
+    if (safari || firefox) {
+      hideRow("check_update_now");
+      verEl?.removeAttribute("href");
+      verEl?.removeAttribute("title");
+    }
+    if (firefox && note) note.textContent = "Обновления из Firefox Add-ons проверяет Firefox. Управлять ими можно в разделе «Расширения».";
     if (safari) {
       document.body.classList.add("safari");
       // Контролы остаются для сохранения диффа и переноса настроек между браузерами.
       hideRow("queue_background_warning_enabled");
-      hideRow("check_update_now");
-      verEl?.removeAttribute("href");
-      verEl?.removeAttribute("title");
       if (note) note.textContent = "Обновляйте приложение Polemica Notes через App Store или TestFlight.";
     }
     if (note) note.style.display = "";
@@ -518,7 +522,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let readySeq = 0;
   let readyLive = false;
   const syncReadyRow = async (raw: unknown): Promise<void> => {
-    if (!readyRow) return;
+    if (!readyRow || firefox) return;
     const seq = ++readySeq;
     const ready = readyFrom(raw);
     const show =
@@ -579,7 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const checkUpdateBtn = $<HTMLButtonElement>("check_update_now");
-  if (checkUpdateBtn && !safari) {
+  if (checkUpdateBtn && !safari && !firefox) {
     checkUpdateBtn.addEventListener("click", async () => {
       const current = browser.runtime.getManifest().version;
       checkUpdateBtn.disabled = true;

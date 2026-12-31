@@ -25,6 +25,7 @@ vi.mock("@core/env", () => ({
       },
     },
     runtime: {
+      getURL: vi.fn(() => "chrome-extension://test/"),
       getManifest: () => ({ version }),
       reload: vi.fn(),
       onUpdateAvailable: { addListener: vi.fn() },
@@ -42,6 +43,7 @@ import {
   RELOAD_DELAY_MS,
   handleTabClosed,
   handleUpdateAvailable,
+  installStoreUpdate,
   reconcileStoreUpdate,
   requestStoreUpdate,
 } from "../../src/background/store-update";
@@ -57,6 +59,16 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
+
+test("Firefox оставляет обновления AMO браузеру, даже с устаревшим флагом", async () => {
+  vi.mocked(browser.runtime.getURL).mockReturnValueOnce("moz-extension://test/").mockReturnValueOnce("moz-extension://test/");
+  store[STORE_UPDATE_READY_KEY] = { version: "10.15.0" };
+  installStoreUpdate();
+  expect(browser.runtime.onUpdateAvailable.addListener).not.toHaveBeenCalled();
+  expect(browser.tabs.onRemoved.addListener).not.toHaveBeenCalled();
+  expect(await requestStoreUpdate()).toEqual({ ok: false, reason: "no_update" });
+  expect(reloaded()).toBe(0);
+});
 
 /** Перезапуск отложен (ответ кнопке должен уйти) — прокручиваем паузу. */
 const reloaded = () => {

@@ -14,7 +14,7 @@
 ## 2. Сборка и релиз
 
 Общий JS-бандл минифицированный (tsup, IIFE); манифесты собираются из базы
-и браузерных дополнений. Минимум: Chrome 116 и Firefox 121.
+и браузерных дополнений. Минимум: Chrome 116, Firefox 140, Firefox для Android 153.
 
 **После каждого изменения кода обязательно независимое adversarial review**
 до коммита или релиза. Запусти отдельного агента с диффом и контекстом задачи.
@@ -29,7 +29,9 @@
 Для порученного релиза подними версию в `package.json` и
 `src/manifest/manifest.base.json`, синхронизируй `package-lock.json`.
 После commit и push используй
-`npm run release:assets`, затем `npm run release:check` перед GitHub Release.
+`npm run release:assets`, `npm run amo:check`. Отправка в AMO `listed`
+публичная, только с подтверждения владельца. После одобрения — `npm run amo:collect`,
+затем `npm run release:check` перед GitHub Release.
 Нужны два ZIP, подписанный XPI и описание на русском. AMO подписывает
 версию один раз. [Релиз и ключи](docs/agent/release.md).
 
