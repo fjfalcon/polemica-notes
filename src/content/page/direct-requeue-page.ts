@@ -1,9 +1,12 @@
 import { SITE } from "@core/selectors";
+import { isSearchPath } from "@shared/routes";
+import { DIRECT_HANDOFF_KEY, DIRECT_HANDOFF_TTL_MS } from "../search-handoff";
+import { canRefreshGameDecision } from "../search-decision";
 import { connectSearchSocket } from "./search-socket";
 import { DirectSearch, type FoundGame, type SearchOutcome } from "./direct-search";
 import { parseSearchBootstrap, applySearchAvailability, type SearchBootstrap } from "./search-bootstrap";
 import { ResumeSearch, type ResumeResult } from "./resume-search";
-import { watchSearchPanel, type SearchPanel } from "./search-panel-recovery";
+import { idleAfterInGame, watchSearchPanel, type SearchPanel } from "./search-panel-recovery";
 
 interface Proxy extends SearchPanel { $children?: Proxy[]; returnToGame?: () => void }
 function client(doc: Document): Proxy | null {
@@ -19,7 +22,7 @@ function client(doc: Document): Proxy | null {
   }
   return null;
 }
-interface Command { op: string; signalAt: number; epoch: number; queued?: boolean; previousGameId?: number }
+interface Command { op: string; signalAt: number; epoch: number; queued?: boolean; previousGameId?: number; afterDisbandment?: boolean }
 interface Run {
   epoch: number;
   signalAt: number;
@@ -78,7 +81,7 @@ function cancel(stopSearch = false): void {
   for (const abort of [...old.authorizations]) abort();
   old.timers.clear(); old.authorizations.clear();
 }
-function authorize(value: Run, action: "quit" | "start" | "resume" = "resume"): Promise<boolean> {
+function authorize(value: Run, action: "quit" | "start" | "resume" | "reload" = "resume"): Promise<boolean> {
   if (!current(value)) return Promise.resolve(false);
   return new Promise(resolve => {
     const id = crypto.randomUUID();
@@ -87,7 +90,7 @@ function authorize(value: Run, action: "quit" | "start" | "resume" = "resume"): 
       pendingAuthority.delete(id); resolve(ok && current(value));
     };
     const abort = () => finish(false);
-    const timer = setTimeout(abort, action === "resume" ? 750 : 4000);
+    const timer = setTimeout(abort, action === "resume" || action === "reload" ? 750 : 4000);
     value.timers.add(timer); value.authorizations.add(abort);
     pendingAuthority.set(id, data => { if (data.epoch === value.epoch) finish(data.ok === true); });
     post({ source: RESULT, state: "authorize-" + action, id, epoch: value.epoch, signalAt: value.signalAt });
@@ -195,7 +198,54 @@ function resumeResult(value: Run, proxy: Proxy, outcome: ResumeResult): void {
   }
   report(value, `resume-${outcome.state}`, outcome.state === "restored" ? { timeInSearch: outcome.timeInSearch } : {});
 }
-function resume(value: Run, queued: boolean, previousGameId?: number): void {
+/** Отказ уже завершил поиск. Перед ожиданием забираем исходную метку:
+ * отмена, ручной F5 и повторное включение не должны воскресить попытку. */
+function takeColdHandoff(value: Run, oldId?: number): string | null {
+  try {
+    const raw = sessionStorage.getItem(DIRECT_HANDOFF_KEY);
+    const mark = raw && JSON.parse(raw);
+    if (mark === value.signalAt) {
+      sessionStorage.removeItem(DIRECT_HANDOFF_KEY);
+      return null; // Старая метка не даёт разрешения на reload.
+    }
+    if (mark?.signalAt !== value.signalAt || mark.queued !== false || mark.previousGameId !== oldId) return null;
+    sessionStorage.removeItem(DIRECT_HANDOFF_KEY);
+    return raw;
+  } catch { return null; }
+}
+
+function checkDisbandment(value: Run, proxy: Proxy, oldId?: number): void {
+  const raw = takeColdHandoff(value, oldId);
+  const socket = proxy.socket;
+  const idle = () => current(value) && !document.hidden && isSearchPath(location.pathname) &&
+    Date.now() >= value.signalAt && Date.now() - value.signalAt < DIRECT_HANDOFF_TTL_MS &&
+    client(document) === proxy && proxy.socket === socket && idleAfterInGame(proxy, oldId);
+  later(value, async () => {
+    // Ввод между выдачей разрешения в content и доставкой его в PAGE
+    // должен отменять решение, даже если сообщение cancel ещё в пути.
+    let interrupted = false;
+    const interrupt = (e: Event) => { if (e.isTrusted) interrupted = true; };
+    const events = ["pointerdown", "keydown", "click", "visibilitychange"];
+    try {
+      for (const event of events) document.addEventListener(event, interrupt, true);
+      if (raw && idle() && await authorize(value, "reload") && !interrupted && idle() && canRefreshGameDecision() &&
+          sessionStorage.getItem(DIRECT_HANDOFF_KEY) === null) {
+        // Последняя сверка клиента и reload в одной задаче: между ними
+        // нет доставки сообщения, за время которой мог появиться новый стол.
+        sessionStorage.setItem(DIRECT_HANDOFF_KEY, raw);
+        location.reload();
+        report(value, "resume-reloading");
+        return;
+      }
+    } catch { /* сайт или sessionStorage недоступны — решает игрок */ }
+    finally { for (const event of events) document.removeEventListener(event, interrupt, true); }
+    report(value, "resume-refused");
+  }, 750);
+}
+
+function resume(value: Run, command: Command): void {
+  const { previousGameId } = command;
+  const queued = command.queued === true;
   const deadline = Date.now() + 10_000;
   const probe = async () => {
     if (!current(value)) return;
@@ -205,6 +255,12 @@ function resume(value: Run, queued: boolean, previousGameId?: number): void {
     if (proxy) {
       value.resume = new ResumeSearch(proxy, { confirmedQueue: queued, authorize: () => authorize(value),
         result: outcome => {
+          if (command.afterDisbandment && outcome.state === "refused" && outcome.reason === "in-game") {
+            // Дать Vue отрисовать обе кнопки и сервису поиска учесть роспуск.
+            // За это время сайт мог найти стол или начать новый поиск.
+            checkDisbandment(value, proxy, previousGameId);
+            return;
+          }
           resumeResult(value, proxy, outcome);
           // Подтверждение могло впервые прийти уже на /game-search.
           // Для in_game по-прежнему нужен ACK из комнаты (confirmedQueue).
@@ -226,7 +282,7 @@ function handleCommand(command: Command): void {
     cancel(); lastEpoch = command.epoch;
     const value: Run = { epoch: command.epoch, signalAt: command.signalAt || 0, timers: new Set(), authorizations: new Set() };
     run = value;
-    if (command.op === "prepare") void prepare(value); else resume(value, command.queued === true, command.previousGameId);
+    if (command.op === "prepare") void prepare(value); else resume(value, command);
     return;
   }
   const value = run;

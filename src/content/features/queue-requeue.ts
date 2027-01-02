@@ -72,7 +72,8 @@
 import { onDomChange, safeClick, isVisible } from "@core/dom";
 import { SITE, TEXT, SITE_CLASS } from "@core/selectors";
 import { isGameRoomPath, isSearchPath } from "@shared/routes";
-import { DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
+import { DIRECT_HANDOFF_KEY, DIRECT_HANDOFF_TTL_MS, previousGameId, roomGameId } from "../search-handoff";
+import { canRefreshGameDecision, siteModalOpen, visibleGameDecision } from "../search-decision";
 import { log } from "@core/log";
 import { showToast } from "@core/toast";
 import { parseMark, refreshMark, validateMark, serializeMark } from "./requeue-pending";
@@ -93,16 +94,6 @@ const MAX_CLICK_ATTEMPTS = 3;
 const MIN_CLICK_INTERVAL_MS = 1200;
 /** «Игра запускается» — стартующее лобби, а не развал (ветка processing). */
 const GAME_STARTING_SELECTOR = SITE.gameStartingLoader;
-/**
- * Сайтовые модалки страницы поиска. Если после нашего клика сервер ответил
- * illegalState=game_search (рассинхрон: сервер ещё держит игрока в поиске),
- * сайт показывает модалку «Игра уже ищется» — дальше решает ИГРОК, повторные
- * клики под модалкой запрещены. Классы сверены с бандлом game-search:
- * компонент — `<modal class="modal modal-break-search" name="break-search">`
- * (vue-js-modal); generic `.modal` оставлен как страховка на другие модалки —
- * скрытые узлы отсеивает проверка видимости в siteModalOpen().
- */
-const SITE_MODAL_SELECTOR = SITE.siteModals;
 
 // ── этап 2: комната ──
 
@@ -160,9 +151,11 @@ const DIRECT_SILENCE_MS = 10_000;
 let directStartedAt = 0;
 let directResuming = false, directResumeRequested = false, directResumeAt = 0;
 let directResumeQueued = false;
+let directResumeRaw: string | null = null;
+let panelCheckUntil = 0;
+let panelBlockedSince = 0;
 let disbandedGameId: number | undefined;
 let resumeGameId: number | undefined;
-const DIRECT_HANDOFF_KEY = "pn_direct_requeue_handoff";
 function writeDirectHandoff(signalAt: number, queued: boolean): void {
   try { sessionStorage.setItem(DIRECT_HANDOFF_KEY, JSON.stringify({
     signalAt, queued, previousGameId: disbandedGameId,
@@ -175,13 +168,41 @@ export function canResumeDirectSearch(signalAt = directResumeAt): boolean {
     settings.requeue_after_lobby_fail_enabled !== false && isSearchPage() && !document.hidden &&
     Date.now() - lastTrustedInputAt >= USER_BACKOFF_MS;
 }
+export function allowDisbandmentReload(signalAt: number): boolean {
+  const now = Date.now();
+  if (!directResumeRequested || directResumeQueued || !canResumeDirectSearch(signalAt) ||
+      now < signalAt || now - signalAt >= DIRECT_HANDOFF_TTL_MS || isPrerendering() || accepted ||
+      !canRefreshGameDecision()) return false;
+  try {
+    if (sessionStorage.getItem(DIRECT_HANDOFF_KEY) !== null || !reserveReload(now)) return false;
+  } catch { return false; }
+  log.info(SCOPE, "после роспуска получен in_game и видны кнопки возврата и выхода — разрешено одно обновление поиска");
+  return true;
+}
+function forgetDirectMark(): void { directResumeRaw = null; }
+function clearOwnDirectMark(): void {
+  if (!directResumeRaw) return;
+  try {
+    if (sessionStorage.getItem(DIRECT_HANDOFF_KEY) === directResumeRaw) sessionStorage.removeItem(DIRECT_HANDOFF_KEY);
+  } catch { /* unavailable storage */ }
+  forgetDirectMark();
+}
 export function directResumeFinished(state: string, signalAt = directResumeAt): void {
   if (!directResuming || signalAt !== directResumeAt) return;
+  const failed = state === "refused" || state === "timeout";
+  const blocked = failed && isSearchPage() && visibleGameDecision();
   directResumeRequested = false;
   if (state === "deferred") { scheduleDecision(FOREGROUND_GRACE_MS); return; }
   directResuming = false;
-  try { sessionStorage.removeItem(DIRECT_HANDOFF_KEY); } catch { /* unavailable storage */ }
-  if (state === "refused" || state === "timeout") showToast("Поиск не восстановился. Нажмите «Играть», чтобы попробовать снова", { key: "direct-requeue-failed" });
+  // Между reload() и pagehide игрок ещё может отменить действие на старой странице.
+  if (state !== "reloading") clearOwnDirectMark();
+  if (blocked) warnGameDecision();
+  else if (failed) showToast("Поиск не восстановился. Нажмите «Играть», чтобы попробовать снова", { key: "direct-requeue-failed" });
+  if (["new", "restored", "already-searching"].includes(state)) {
+    // Активный сокет не рвём. Сначала даём watchSearchPanel снять старый ID.
+    panelCheckUntil = signalAt + DIRECT_HANDOFF_TTL_MS;
+    scheduleDecision(FOREGROUND_GRACE_MS);
+  }
 }
 function tryDirectResume(): void {
   if (!directResuming) return;
@@ -194,6 +215,11 @@ function tryDirectResume(): void {
     return;
   }
   if (!directResumeRequested && directPort?.resume) {
+    // PAGE потребляет метку сразу при отказе in_game. После отмены его
+    // отложенной проверки нельзя начинать ещё один startSearch.
+    try {
+      if (!directResumeRaw || sessionStorage.getItem(DIRECT_HANDOFF_KEY) !== directResumeRaw) { directResuming = false; return; }
+    } catch { directResuming = false; return; }
     directResumeRequested = true; directPort.resume(directResumeAt, directResumeQueued, resumeGameId);
   }
 }
@@ -457,15 +483,44 @@ function waitForSearchService(now: number): boolean {
   return true;
 }
 
+function reserveReload(now: number): boolean {
+  const prev = Number(sessionStorage.getItem(RELOAD_KEY));
+  // Время из будущего — мусор недоверенного хранилища: перезагрузки не было.
+  if (prev > 0 && prev <= now && now - prev < RELOAD_GUARD_MS) return false;
+  sessionStorage.setItem(RELOAD_KEY, String(now));
+  return true;
+}
+
+function warnGameDecision(): void {
+  log.warn(SCOPE, "после роспуска остались кнопки возврата и выхода — решение за игроком");
+  showToast("Сайт по-прежнему показывает игру. Если лобби распалось, обновите страницу поиска.", {
+    key: "direct-requeue-game", kind: "warn",
+  });
+}
+
+function checkSearchPanel(): void {
+  if (!panelCheckUntil) return;
+  const now = Date.now();
+  if (now >= panelCheckUntil || accepted || document.querySelector(SITE.profileAccept) ||
+      document.querySelector(GAME_STARTING_SELECTOR)) {
+    panelCheckUntil = panelBlockedSince = 0;
+    return;
+  }
+  if (document.hidden || siteModalOpen() || !visibleGameDecision()) {
+    panelBlockedSince = 0;
+    return;
+  }
+  if (!panelBlockedSince) panelBlockedSince = now;
+  const remaining = panelBlockedSince + 1000 - now;
+  if (remaining > 0) { scheduleDecision(remaining); return; }
+  panelCheckUntil = panelBlockedSince = 0;
+  warnGameDecision();
+}
+
 function reloadSearchOnce(reason: string, budgeted = true): boolean {
   const now = Date.now();
   try {
-    if (budgeted) {
-      const prev = Number(sessionStorage.getItem(RELOAD_KEY));
-      // Время из будущего — мусор недоверенного хранилища: перезагрузки не было.
-      if (prev > 0 && prev <= now && now - prev < RELOAD_GUARD_MS) return false;
-      sessionStorage.setItem(RELOAD_KEY, String(now));
-    }
+    if (budgeted && !reserveReload(now)) return false;
     // Мост обязан пережить перезагрузку — и остаться ТЕМ ЖЕ эпизодом:
     // новый issuedAt обнулял бы потолок эпизода на каждой перезагрузке.
     sessionStorage.setItem(PENDING_KEY, serializeMark(refreshMark(consumedMark, now)));
@@ -516,13 +571,6 @@ let armedFromRoom = false;
 let disappearedAt = 0;
 let attempts = 0;
 let lastClickAt = 0;
-
-/** Есть ли на странице ВИДИМАЯ сайтовая модалка (у скрытых нет размеров). */
-function siteModalOpen(): boolean {
-  return Array.from(document.querySelectorAll<HTMLElement>(SITE_MODAL_SELECTOR)).some(
-    (el) => el.offsetWidth > 0 && el.offsetHeight > 0,
-  );
-}
 
 /** Последнее НАСТОЯЩЕЕ действие игрока (isTrusted) — автоклик обязан уступать
  *  дорогу человеку (инвариант AGENTS.md §4 п.2: бэкофф после ручных действий). */
@@ -1096,6 +1144,7 @@ function consumePendingFromRoom(): void {
       const signal = typeof mark === "number" ? mark : mark?.signalAt;
       if (Number.isSafeInteger(signal) && signal > 0 && signal <= Date.now() && Date.now() - signal < DIRECT_HANDOFF_TTL_MS) {
         clearPending(); directResuming = true; directResumeRequested = false;
+        directResumeRaw = raw;
         directResumeAt = signal; directResumeQueued = mark?.queued === true;
         resumeGameId = previousGameId(mark?.previousGameId);
         tryDirectResume(); return;
@@ -1203,12 +1252,14 @@ export function classifyIntentTarget(target: Element): "room-ready" | "search-ac
  */
 export function noteIntentClick(target: Element): void {
   if (!settings || settings.requeue_after_lobby_fail_enabled === false) return;
-  if (isSearchPage() && target.closest(SITE.profileSearchClose)) {
+  if (isSearchPage() && (target.closest(SITE.profileSearchClose) || target.closest(SITE.searchDecideBlock) ||
+      target.closest(SITE.inProgressModal) || target.closest(SITE.confirmQuitModal))) {
     // Крестик отменяет и ещё не начавшееся восстановление из фоновой вкладки.
     if (directResuming) {
       directPort?.cancel();
       directResumeFinished("cancelled");
     }
+    clearOwnDirectMark();
     clearPending();
     reset();
     return;
@@ -1251,6 +1302,7 @@ export function noteAutoAcceptDispatched(): void {
 }
 
 function reset(): void {
+  panelCheckUntil = panelBlockedSince = 0;
   accepted = false;
   acceptArmed = false;
   backoffLogged = false;
@@ -1292,6 +1344,7 @@ function syncRoute(): void {
 
 /** Сброс состояния комнатного эпизода (уход со страницы / выключение). */
 function resetRoomEpisode(): void {
+  directResumeRaw = null;
   disbandedGameId = resumeGameId = undefined;
   directPending=false;directQueued=false;directGameFound=false;directHandoffAt=0;directResumeRequested=false;directResuming=false;
   roomReady = false;
@@ -1347,6 +1400,7 @@ function tick(): void {
     return;
   }
 
+  checkSearchPanel();
   const acceptEl = document.querySelector<HTMLElement>(SITE.profileAccept);
   if (acceptEl) {
     disappearedAt = 0;
@@ -1561,6 +1615,7 @@ export const queueRequeueFeature: Feature = {
 
   enable(ctx: FeatureContext) {
     settings = ctx.settings;
+    window.addEventListener("pagehide", forgetDirectMark);
     // isTrusted отсекает наши же синтетические клики (как в auto-start).
     trustedListener = (e: Event) => {
       if (e.isTrusted) noteTrustedInput();
@@ -1628,6 +1683,8 @@ export const queueRequeueFeature: Feature = {
   },
 
   disable() {
+    window.removeEventListener("pagehide", forgetDirectMark);
+    if (directResuming) directPort?.cancel();
     directResuming=false;directResumeRequested=false;
     unsubscribe?.();
     unsubscribe = null;

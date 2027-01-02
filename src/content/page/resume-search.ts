@@ -25,7 +25,7 @@ export interface ResumeClient {
 export type ResumeResult =
   | { state: "restored"; timeInSearch: number }
   | { state: "new" | "already-searching" | "deferred" | "game" | "timeout" }
-  | { state: "refused"; reason: "server" | "connection" | "contract" | "authorization" };
+  | { state: "refused"; reason: "server" | "in-game" | "connection" | "contract" | "authorization" };
 
 export interface ResumeOptions {
   authorize(): boolean | Promise<boolean>;
@@ -175,7 +175,7 @@ export class ResumeSearch {
       } else if (value && typeof value === "object" && (value as { illegalState?: unknown }).illegalState === "in_game") {
         this.finish(this.options.confirmedQueue === true
           ? { state: "game" }
-          : { state: "refused", reason: "server" });
+          : { state: "refused", reason: "in-game" });
       } else {
         this.finish({ state: "refused", reason: "server" });
       }

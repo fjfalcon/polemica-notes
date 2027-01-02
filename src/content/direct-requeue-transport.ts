@@ -1,5 +1,5 @@
 import { browser } from "@core/env";
-import { setDirectRequeuePort, noteDirectRequeueResult, canResumeDirectSearch, directResumeFinished } from "./features/queue-requeue";
+import { setDirectRequeuePort, noteDirectRequeueResult, canResumeDirectSearch, directResumeFinished, allowDisbandmentReload } from "./features/queue-requeue";
 import { setDirectPostgamePort, notePostgameDirectResult, canPostgameDirectAct, postgameDirectResumeFinished, notePostgameWarmExpired } from "./features/postgame-search";
 import { log } from "@core/log";
 
@@ -28,7 +28,7 @@ export function setupDirectRequeue(): void {
   let loadFailures = 0, lastLoadFailureAt = 0;
   let pagePort: MessagePort | null = null;
   const command = (op: string, signalAt = 0, queued = false, previousGameId?: number) =>
-    pagePort?.postMessage({ op, signalAt, epoch, queued, previousGameId });
+    pagePort?.postMessage({ op, signalAt, epoch, queued, previousGameId, afterDisbandment: op === "resume" && owner === "queue" });
   const ensure = (): Promise<boolean> => {
     if (installed) return installed;
     installed = new Promise(resolve => {
@@ -127,6 +127,10 @@ export function setupDirectRequeue(): void {
     if (data.state === "group-pending" || data.state === "group-ready") {
       log.info(logger, data.state === "group-ready"
         ? "поиск: сервер подтвердил принятие игры" : "поиск: получено приглашение в игру");
+      return;
+    }
+    if (data.state === "authorize-reload") {
+      authority(data.id, scope === "queue" && allowDisbandmentReload(data.signalAt));
       return;
     }
     if (["authorize-resume", "authorize-quit", "authorize-start"].includes(data.state)) {

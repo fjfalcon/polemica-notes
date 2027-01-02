@@ -386,6 +386,7 @@ export const SITE = {
    * поэтому перед новым поиском обязателен выход через этот блок.
    */
   searchDecideBlock: ".p-play__profile-game--decide",
+  searchReturnButton: ".p-play__profile-game--decide .p-play__profile-agree",
   /**
    * «Покинуть игру» — только ВНУТРИ решающего блока (гейт по контейнеру,
    * §4 п.2). Клик по ней НЕ выходит из игры: `quitGame(false)` лишь открывает
@@ -670,6 +671,7 @@ export const TEXT = {
    * значило бы матчить то, чего нет.
    */
   quitGameButton: ["покинуть игру"],
+  returnGameButton: ["продолжить игру", "вернуться в игру"],
   confirmQuitButton: ["покинуть лобби"],
   /** Кнопка выхода в модалке «Вы уже играете» (второй путь). */
   finishLastGameButton: ["завершить последнюю игру"],

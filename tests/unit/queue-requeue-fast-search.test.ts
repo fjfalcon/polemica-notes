@@ -23,10 +23,13 @@ vi.mock("@core/log", () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@core/toast", () => ({ showToast: vi.fn(), clearToasts: vi.fn() }));
+vi.mock("@core/visibility", () => ({ isVisible: vi.fn(() => true) }));
 
-import { noteIntentClick, noteTrustedInput, queueRequeueFeature, setDirectRequeuePort } from "@content/features/queue-requeue";
+import { allowDisbandmentReload, directResumeFinished, noteIntentClick, noteTrustedInput, queueRequeueFeature, setDirectRequeuePort } from "@content/features/queue-requeue";
 import { serializeMark } from "@content/features/requeue-pending";
 import { safeClick } from "@core/dom";
+import { isVisible } from "@core/visibility";
+import { showToast } from "@core/toast";
 import { log } from "@core/log";
 import type { Settings } from "@shared/types";
 
@@ -67,7 +70,7 @@ function decideBlock(): void {
   document.body.innerHTML = `
     <div class="p-play__profile-panel">
       <div class="p-play__profile-game p-play__profile-game--decide">
-        <button>Продолжить игру</button><button class="p-play__profile-quit">Покинуть игру</button>
+        <button class="p-play__profile-agree">Продолжить игру</button><button class="p-play__profile-quit">Покинуть игру</button>
       </div>
     </div>`;
 }
@@ -104,9 +107,146 @@ beforeEach(() => {
 
 afterEach(() => {
   queueRequeueFeature.disable();
+  setDirectRequeuePort(null);
   domSubscriber = null;
   vi.useRealTimers();
   setPrerendering(false);
+});
+
+describe("после прямого возврата видны кнопки прошлого стола", () => {
+  const key = "pn_direct_requeue_handoff";
+  function start(queued = false) {
+    const resume = vi.fn();
+    const signal = Date.now() - 1500;
+    const mark = JSON.stringify({ signalAt: signal, queued, previousGameId: 87 });
+    setDirectRequeuePort({ prepare: vi.fn(), cancel: vi.fn(), start: () => false, resume });
+    sessionStorage.setItem(key, mark);
+    freshBridge();
+    decideBlock();
+    vi.mocked(showToast).mockClear();
+    queueRequeueFeature.enable(ctx);
+    expect(resume).toHaveBeenCalledExactlyOnceWith(signal, queued, 87);
+    return { signal, resume, mark };
+  }
+
+  test.each(["Продолжить игру", " Вернуться \n в игру "])("%s: один reload без кликов и продления метки", text => {
+    const { signal, resume, mark } = start();
+    document.querySelector("button")!.textContent = text;
+    sessionStorage.removeItem(key); // PAGE получил отказ
+    expect(allowDisbandmentReload(signal)).toBe(true);
+    sessionStorage.setItem(key, mark);
+    directResumeFinished("reloading", signal);
+    expect(sessionStorage.getItem(key)).toBe(mark);
+    expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
+    queueRequeueFeature.disable();
+    queueRequeueFeature.enable(ctx);
+    expect(resume).toHaveBeenNthCalledWith(2, signal, false, 87);
+    sessionStorage.removeItem(key);
+    expect(allowDisbandmentReload(signal)).toBe(false);
+    directResumeFinished("refused", signal);
+    vi.advanceTimersByTime(60000);
+    expect(reloadSpy).not.toHaveBeenCalled(); // reload выполняет только PAGE
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining("обновите"), expect.anything());
+    expect(safeClick).not.toHaveBeenCalled();
+  });
+
+  test.each(["queued", "changed", "expired", "hidden-button", "one-button",
+    "wrong-text", "modal", "accept", "input", "manual", "disabled", "hidden-tab", "old-signal"])(
+    "обновление запрещено: %s", reason => {
+      const { signal, resume } = start(reason === "queued");
+      sessionStorage.removeItem(key);
+      if (reason === "changed") sessionStorage.setItem(key, JSON.stringify({ signalAt: signal, queued: true }));
+      if (reason === "expired") vi.advanceTimersByTime(45_000);
+      if (reason === "hidden-button") vi.mocked(isVisible).mockReturnValueOnce(true).mockReturnValueOnce(false);
+      if (reason === "one-button") document.querySelector("button")!.remove();
+      if (reason === "wrong-text") document.querySelector("button")!.textContent += " сейчас";
+      if (reason === "modal") document.body.insertAdjacentHTML("beforeend", '<div class="confirmQuit"></div>');
+      if (reason === "accept") document.body.insertAdjacentHTML("beforeend", '<div class="p-play__profile-accept"></div>');
+      if (reason === "input" || reason === "manual") noteTrustedInput();
+      if (reason === "manual") noteIntentClick(document.querySelector("button")!);
+      if (reason === "disabled") queueRequeueFeature.disable();
+      if (reason === "hidden-tab") Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      expect(allowDisbandmentReload(reason === "old-signal" ? signal - 1 : signal)).toBe(false);
+      vi.advanceTimersByTime(3000);
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      expect(resume).toHaveBeenCalledOnce();
+      expect(reloadSpy).not.toHaveBeenCalled();
+      expect(safeClick).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["input", "modal", "hide", "disable"])("отмена во время проверки без позднего ответа PAGE: %s", reason => {
+    const { resume } = start();
+    sessionStorage.removeItem(key);
+    if (reason === "input") noteTrustedInput();
+    if (reason === "modal") {
+      document.body.insertAdjacentHTML("beforeend", '<div class="modal-game-in-progress"><button>Выход</button></div>');
+      noteIntentClick(document.querySelector(".modal-game-in-progress button")!);
+    }
+    if (reason === "hide") {
+      for (const hidden of [true, false]) {
+        Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    }
+    if (reason === "disable") {
+      queueRequeueFeature.disable();
+      queueRequeueFeature.enable(ctx);
+    }
+    vi.advanceTimersByTime(5000);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(safeClick).not.toHaveBeenCalled();
+  });
+
+  test.each(["quit", "close", "other-mark", "pagehide"])("между reload и уходом страницы: %s", reason => {
+    const { signal, resume, mark } = start();
+    sessionStorage.removeItem(key);
+    expect(allowDisbandmentReload(signal)).toBe(true);
+    sessionStorage.setItem(key, mark);
+    directResumeFinished("reloading", signal);
+    const other = JSON.stringify({ signalAt: Date.now(), queued: true });
+    if (reason === "other-mark") sessionStorage.setItem(key, other);
+    if (reason === "pagehide") window.dispatchEvent(new Event("pagehide"));
+    if (reason === "close") {
+      document.body.innerHTML = '<button class="p-play__profile-game-search-close">×</button>';
+    }
+    noteIntentClick(document.querySelector("button:last-child")!);
+    if (reason === "other-mark" || reason === "pagehide") {
+      expect(sessionStorage.getItem(key)).toBe(reason === "other-mark" ? other : mark);
+      return;
+    }
+    expect(sessionStorage.getItem(key)).toBeNull();
+    queueRequeueFeature.disable();
+    queueRequeueFeature.enable(ctx);
+    vi.advanceTimersByTime(3000);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(safeClick).not.toHaveBeenCalled();
+  });
+
+  test.each(["new", "restored", "already-searching"])("активную очередь %s не рвём, предупреждаем один раз", state => {
+    const { signal } = start(true);
+    directResumeFinished(state, signal);
+    vi.advanceTimersByTime(500);
+    expect(showToast).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1200);
+    domSubscriber!();
+    vi.advanceTimersByTime(3000);
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(safeClick).not.toHaveBeenCalled();
+  });
+
+  test("панель восстановилась до предупреждения — молчим", () => {
+    const { signal } = start();
+    directResumeFinished("restored", signal);
+    vi.advanceTimersByTime(500);
+    document.body.innerHTML = "";
+    vi.advanceTimersByTime(3000);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(reloadSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe("кнопка «Играть» по пути из комнаты", () => {

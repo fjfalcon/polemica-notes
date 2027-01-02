@@ -1,6 +1,7 @@
 import { SITE } from "@core/selectors";
 
 export const DIRECT_HANDOFF_TTL_MS = 45_000;
+export const DIRECT_HANDOFF_KEY = "pn_direct_requeue_handoff";
 
 /** Номер старой комнаты — только для сверки с числовым userInGame сайта. */
 export function previousGameId(value: unknown): number | undefined {

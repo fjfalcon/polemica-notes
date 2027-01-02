@@ -8,10 +8,14 @@ export interface SearchPanel extends ResumeClient {
   socketConnectionRefused?: boolean;
   showQuitAskModal?: boolean;
   isQuitingFromGame?: boolean;
+  leavingPage?: boolean;
+  acceptingPhase?: { processing?: boolean };
   searchState?: { group?: { ready?: boolean } } | null;
   user?: { id?: number };
   $parent?: { $refs?: { gameSearchLobbyRef?: {
     inLobby?: boolean;
+    tab?: string;
+    lobbyListAbortController?: unknown;
     lobbyList?: Array<{ gameId: number; players: Array<{ id: number }> }>;
   } } };
   storeChangeUserInGame?(id: null): void;
@@ -23,13 +27,30 @@ type PanelEvent = "stale-room-cleared" | "group-pending" | "group-ready";
 /** fetchLobbyList может записать несколько номеров за один проход. Vue
  * уведомит нас только о последнем. При любом другом столе сохраняем выбор сайта.
  * В свежем списке игрок может уже отсутствовать — это и есть зависшая отметка. */
-function noOtherGame(panel: SearchPanel, id: number): boolean {
+function noOtherGame(panel: SearchPanel, id: number | undefined): boolean {
   const lobby = panel.$parent?.$refs?.gameSearchLobbyRef;
   const user = panel.user?.id;
   return typeof user === "number" && Number.isSafeInteger(user) && user > 0 &&
     !lobby?.inLobby && Array.isArray(lobby?.lobbyList) &&
-    lobby.lobbyList.every(game => game.gameId === id ||
+    lobby.lobbyList.every(game => (id !== undefined && game.gameId === id) ||
       (Array.isArray(game.players) && !game.players.some(player => player.id === user)));
+}
+
+/** После отказа in_game сайт ставит true. Перепроверить страницу можно
+ * только до начала поиска. Сам флаг и соединение здесь не меняем. */
+export function idleAfterInGame(panel: SearchPanel, oldId: unknown): boolean {
+  const id = previousGameId(oldId);
+  const lobby = panel.$parent?.$refs?.gameSearchLobbyRef;
+  // [] — также начальное состояние, состояние при смене вкладки и при
+  // неудачной загрузке. Список трансляций не подтверждает отсутствие игры.
+  return lobby?.tab === "lobby" && lobby.lobbyListAbortController === null &&
+    !!lobby.lobbyList?.length && panel.gameType === "league" && panel.socket?.connected === true &&
+    panel.sessionAccepted === true && panel.socketInitialized === true &&
+    !panel.socketConnectionRefused && !panel.leavingPage && !panel.showQuitAskModal &&
+    !panel.isQuitingFromGame && !panel.acceptingPhase?.processing && !panel.searchState?.group &&
+    panel.isSearching === false && panel.isIniSearch === false && panel.isFoundGame === false &&
+    (panel.userInGame === true || (id !== undefined && panel.userInGame === id)) &&
+    noOtherGame(panel, id);
 }
 
 /**

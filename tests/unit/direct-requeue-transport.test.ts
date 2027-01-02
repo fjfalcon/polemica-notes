@@ -3,12 +3,13 @@
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   queuePort: vi.fn(), postgamePort: vi.fn(), queueResult: vi.fn(), postgameResult: vi.fn(),
-  queueAuth: vi.fn(), postgameAuth: vi.fn(), queueResume: vi.fn(), postgameResume: vi.fn(), postgameExpired: vi.fn(),
+  queueAuth: vi.fn(), reloadAuth: vi.fn(), postgameAuth: vi.fn(), queueResume: vi.fn(), postgameResume: vi.fn(), postgameExpired: vi.fn(),
 }));
 vi.mock("@core/env", () => ({ browser: { runtime: { getURL: (path: string) => `chrome-extension://test/${path}` } } }));
 vi.mock("@core/log", () => ({ log: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock("@content/features/queue-requeue", () => ({ setDirectRequeuePort: mocks.queuePort,
-  noteDirectRequeueResult: mocks.queueResult, canResumeDirectSearch: mocks.queueAuth, directResumeFinished: mocks.queueResume }));
+  noteDirectRequeueResult: mocks.queueResult, canResumeDirectSearch: mocks.queueAuth, directResumeFinished: mocks.queueResume,
+  allowDisbandmentReload: mocks.reloadAuth }));
 vi.mock("@content/features/postgame-search", () => ({ setDirectPostgamePort: mocks.postgamePort,
   notePostgameDirectResult: mocks.postgameResult, canPostgameDirectAct: mocks.postgameAuth, postgameDirectResumeFinished: mocks.postgameResume,
   notePostgameWarmExpired: mocks.postgameExpired }));
@@ -95,13 +96,24 @@ test.each([[true,true], [true,false], [false,true], [false,false]])("порт п
   await prepare(owner);
   owner.resume(123, queued, 813);
   await Promise.resolve();
-  expect(commands.at(-1)).toMatchObject({ op: "resume", signalAt: 123, queued, previousGameId: 813 });
+  expect(commands.at(-1)).toMatchObject({ op: "resume", signalAt: 123, queued, previousGameId: 813, afterDisbandment: !afterGame });
   report("resume-already-searching");
   report("stale-room-cleared");
   report("group-pending");
   report("group-ready");
   expect(afterGame ? mocks.postgameResume : mocks.queueResume).toHaveBeenCalledExactlyOnceWith("already-searching", 123);
   expect(mocks.queueResult).not.toHaveBeenCalled();
+});
+
+test.each([true, false])("перепроверка in_game доступна только при роспуске: postgame=%s", async afterGame => {
+  const owner = afterGame ? postgame : queue;
+  await prepare(owner);
+  owner.resume(123, false, 813);
+  await Promise.resolve();
+  mocks.reloadAuth.mockReturnValue(true);
+  report("authorize-reload");
+  expect(authorities.at(-1)?.ok).toBe(!afterGame);
+  expect(mocks.reloadAuth).toHaveBeenCalledTimes(afterGame ? 0 : 1);
 });
 
 test("BFCache return cannot reuse PAGE readiness disposed at pagehide", async () => {

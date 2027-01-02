@@ -105,7 +105,7 @@ describe("ResumeSearch outcomes", () => {
 
   test("in_game after a cold/refused handoff does not prove a new assignment", async () => {
     await begin(); transport.fire("on_start_game_search", { success: false, illegalState: "in_game" });
-    expect(result).toHaveBeenCalledExactlyOnceWith({ state: "refused", reason: "server" });
+    expect(result).toHaveBeenCalledExactlyOnceWith({ state: "refused", reason: "in-game" });
     expect(client.disconnectSocket).not.toHaveBeenCalled();
     expect(transport.count()).toBe(0); expect(vi.getTimerCount()).toBe(0);
   });

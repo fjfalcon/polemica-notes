@@ -11,8 +11,8 @@ const pagePort = { postMessage: vi.fn(), onmessage: null as ((event: MessageEven
 function answer(id: unknown, epochOf: unknown, ok: boolean) { pagePort.onmessage!({ data: { authority: true, id, epoch: epochOf, ok } } as MessageEvent); }
 let reports: any[], epoch = 0;
 const markup = `<meta name="csrf-param" content="_csrf-test"><meta name="csrf-token" content="fake-csrf"><game-search current-user='{"id":7,"mmr":{"value":1200}}' :verification-statuses='{"isVerified":true}' rating-game-search-service-url="https://game.polemicagame.com/search" :new-game-service='{"httpUrl":"https://game.polemicagame.com"}'></game-search>`;
-function command(op: string, signalAt = Date.now(), queued = false, previousGameId?: unknown) {
-  pagePort.onmessage!({ data: { op, signalAt, epoch, queued, previousGameId } } as MessageEvent);
+function command(op: string, signalAt = Date.now(), queued = false, previousGameId?: unknown, afterDisbandment = false) {
+  pagePort.onmessage!({ data: { op, signalAt, epoch, queued, previousGameId, afterDisbandment } } as MessageEvent);
 }
 function fire(name: string, value?: unknown) { for (const cb of [...(events.get(name) || [])]) cb(value); }
 function mount() {
@@ -111,6 +111,73 @@ describe("панель поиска после подтверждённого п
     });
     return { p, unwatch, update: (patch: object) => { Object.assign(p, patch); flush(); } };
   }
+
+  test.each(["idle", "old-id", "other-id", "new-table", "manual", "active", "group", "found", "socket", "cancel",
+    "postgame", "other-error", "empty", "loading", "stream", "late-game", "late-search", "late-modal", "late-button",
+    "denied", "missing", "legacy"])(
+    "проверка после отказа в поиске: %s", async reason => {
+      const { p } = panel();
+      document.querySelector("#app")!.innerHTML = `<div class="p-play__profile-game--decide">
+        <button class="p-play__profile-agree">Продолжить игру</button>
+        <button class="p-play__profile-quit">Покинуть игру</button></div>`;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 25));
+      const reload = vi.fn();
+      vi.stubGlobal("location", { pathname: "/game-search", reload });
+      const key = "pn_direct_requeue_handoff";
+      const raw = JSON.stringify({ signalAt: Date.now(), queued: false, previousGameId: 813 });
+      sessionStorage.removeItem(key);
+      if (reason !== "missing") sessionStorage.setItem(key, reason === "legacy" ? String(Date.now()) : raw);
+      const lobby = p.$parent.$refs.gameSearchLobbyRef;
+      Object.assign(lobby, { tab: "lobby", lobbyListAbortController: null, lobbyList: [{ gameId: 813, players: [{ id: 7 }] }] });
+      Object.assign(p, { isSearching: false, isIniSearch: true });
+      command("resume", Date.now(), false, 813, reason !== "postgame");
+      await vi.advanceTimersByTimeAsync(1);
+      pagePort.postMessage.mockImplementation((data: any) => {
+        reports.push(data);
+        if (data.state === "authorize-reload") {
+          if (reason === "late-game") p.userInGame = 814;
+          if (reason === "late-search") p.isSearching = true;
+          if (reason === "late-button") document.querySelector("button")!.remove();
+          if (reason === "late-modal") document.body.insertAdjacentHTML("beforeend", '<div class="confirmQuit"></div>');
+          answer(data.id, data.epoch, reason !== "denied");
+        }
+      });
+      Object.assign(p, { isIniSearch: false, userInGame: true });
+      fire("on_start_game_search", { illegalState: reason === "other-error" ? "game_search" : "in_game" });
+      await vi.advanceTimersByTimeAsync(500);
+      if (reason === "other-error" || reason === "postgame") {
+        expect(reports.at(-1)?.state).toBe("resume-refused");
+        expect(sessionStorage.getItem(key)).toBe(raw);
+        sessionStorage.removeItem(key);
+        return;
+      }
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(reports.some(x => x.state === "resume-refused")).toBe(false);
+      if (reason === "empty") lobby.lobbyList = [];
+      if (reason === "loading") lobby.lobbyListAbortController = {};
+      if (reason === "stream") lobby.tab = "stream";
+      if (reason === "old-id") p.userInGame = 813;
+      if (reason === "other-id") p.userInGame = 814;
+      if (reason === "new-table") p.$parent.$refs.gameSearchLobbyRef.lobbyList = [{ gameId: 814, players: [{ id: 7 }] }];
+      if (reason === "manual") p.showQuitAskModal = true;
+      if (reason === "active") p.isSearching = true;
+      if (reason === "group") p.searchState = { group: { ready: false } };
+      if (reason === "found") p.isFoundGame = true;
+      if (reason === "socket") p.socket = { connected: true };
+      if (reason === "cancel") command("cancel");
+      await vi.advanceTimersByTimeAsync(300);
+      const retry = ["idle", "old-id"].includes(reason);
+      if (reason === "cancel") expect(reports.some(x => x.state === "resume-refused")).toBe(false);
+      else expect(reports.at(-1)?.state).toBe(retry ? "resume-reloading" : "resume-refused");
+      expect(reload).toHaveBeenCalledTimes(retry ? 1 : 0);
+      if (retry) expect(sessionStorage.getItem(key)).toBe(raw);
+      sessionStorage.removeItem(key);
+      expect(p.storeChangeUserInGame).not.toHaveBeenCalled();
+      expect(p.disconnectSocket).not.toHaveBeenCalled();
+      expect(p.startSearch).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   test.each([true, false])("список до и после приглашения, ACK в комнате=%s", async queued => {
     const { p, update, unwatch } = panel();
